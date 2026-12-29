@@ -1,0 +1,17 @@
+services:
+  api:
+    build: .
+    environment:
+      MARCHINGON_LEGACY_OWNER_ACTOR: ${MARCHINGON_LEGACY_OWNER_ACTOR}
+      MARCHINGON_TEAM_BOOTSTRAP_SUBJECT: ${MARCHINGON_TEAM_BOOTSTRAP_SUBJECT}
+    expose:
+      - "4140"
+    volumes:
+      - workbench-data:/srv/marchingon/apps/workbench/.local
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4140/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+volumes:
+  workbench-data: {}

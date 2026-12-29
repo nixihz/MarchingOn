@@ -1,0 +1,53 @@
+.team-page { flex: 1; min-width: 0; overflow: auto; }
+.team-page > .team-manager { margin: 0 auto; padding: 32px clamp(18px,4vw,52px) 56px; max-width: 980px; }
+.team-manager, .team-dialog { overflow-wrap: anywhere; }
+.team-manager h1 { font-size: 28px; }
+.team-manager h2 { font-size: 20px; }
+.team-manager p, .team-manager small, .team-dialog p { color: var(--muted); margin-top: 6px; font-size: 14px; }
+.team-manager small { display: block; margin-top: 2px; }
+.team-manager [role=alert], .team-dialog [role=alert] { color: var(--error); }
+.team-manager [role=alert] svg { margin-right: 6px; vertical-align: text-bottom; }
+.team-manager fieldset, .team-dialog fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+.team-line, .team-actions, .team-manager .team-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.team-line, .team-manager .team-list li { justify-content: space-between; }
+.team-line > *, .team-actions, .team-manager .team-list li > * { min-width: 0; }
+.team-selector { margin-top: 26px; }
+.team-selector label { display: flex; align-items: center; gap: 12px; font-size: 14px; flex: 1 1 220px; }
+.team-selector select { flex: 1; min-width: 0; max-width: 350px; padding: 0 10px; }
+.team-tabs { display: flex; gap: 24px; margin: 16px 0 24px; border-bottom: 1px solid var(--line); }
+.team-tabs button { border: 0; border-bottom: 3px solid transparent; background: transparent; padding: 10px 0; font-size: 16px; }
+.team-tabs button[aria-pressed=true] { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 600; }
+.team-manager .search-field { flex: 1 1 200px; max-width: 360px; }
+.team-manager .team-list { margin: 12px 0 0; padding: 0; }
+.team-manager .team-list li, .team-project { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.team-manager .team-list li > div { flex: 1 1 150px; }
+.team-manager .team-list li > div + div { font-size: 14px; color: var(--muted); }
+.team-manager .team-list li > span { font-size: 14px; }
+.team-manager .text-button { min-height: 36px; }
+.team-grants { margin-top: 20px; }
+.team-project .team-grants { padding-left: 18px; border-left: 2px solid var(--line); }
+.team-project .team-grants h2 { font-size: 16px; }
+.team-project .team-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.team-dialog p { margin: 0 0 12px; }
+.team-conflict { display: block; color: var(--warning); font-size: 14px; margin-bottom: 12px; }
+.team-conflict input { vertical-align: middle; min-height: 0; }
+.team-dialog input[type=search] { width: 100%; padding: 8px 10px; }
+.team-options { max-height: 32dvh; margin-top: 10px; overflow: auto; }
+.team-options label:not([hidden]) { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; padding: 4px 6px; min-height: 40px; }
+.team-options input[type=checkbox] { flex: none; width: 17px; height: 17px; min-height: 0; margin: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .team-tabs button:hover { color: var(--accent-ink); }
+  .team-options label:hover { background: var(--subtle-surface); }
+}
+@media (max-width: 760px) {
+  .team-page > .team-manager { padding-top: 20px; }
+  .team-manager h1 { font-size: 24px; }
+  .team-manager h2 { font-size: 18px; }
+  .team-tabs { gap: 0; justify-content: space-between; }
+  .team-tabs button { font-size: 14px; }
+  .team-manager .search-field, .team-selector label { flex-basis: 100%; max-width: none; }
+  .team-manager .team-list li > div:first-child { flex-basis: 100%; }
+  .team-manager .team-list li { gap: 4px 12px; }
+  .team-project .team-grants { padding-left: 10px; }
+  .team-manager input, .team-manager select, .team-dialog input[type=search] { font-size: 16px; }
+}

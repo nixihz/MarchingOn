@@ -1,0 +1,28 @@
+.task-detail .detail-actions { flex-wrap: wrap; flex-shrink: 1; }
+.task-context-strip { margin-top: 24px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.task-context-links { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 8px 20px; border-top: 1px solid var(--line); }
+.task-context-links button { border: 0; background: transparent; padding: 2px 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.task-context-links strong { font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 600; }
+.task-context-links .has-pending { color: var(--warning); }
+.task-stage-tabs { margin-top: 16px; gap: 0; justify-content: space-between; }
+.task-stage-tabs button { flex: 1; justify-content: center; padding-inline: 12px; }
+.task-section-bar { padding-top: 15px; }
+.task-section-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-section-nav button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: 36px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; }
+.task-section-nav button[aria-current=page] { border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.task-section-bar > p { font-size: 12px; color: var(--muted); margin: 9px 0 0; }
+.task-section-bar + .tab-panel { padding-top: 24px; }
+.task-stage-tabs button:active, .task-section-nav button:active, .task-context-links button:active { transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .task-section-nav button:not([aria-current=page]):hover { background: var(--subtle-surface); color: var(--accent-ink); }
+  .task-context-links button:hover { color: var(--accent-ink); text-decoration: underline; }
+}
+@media (max-width: 760px) {
+  .task-detail .detail-actions .workflow-focus-toggle { display: none; }
+  .task-context-strip { margin-top: 18px; }
+  .task-context-links { gap: 8px 16px; padding-inline: 12px; }
+  .tabs.task-stage-tabs { gap: 0; margin-top: 12px; }
+  .tabs.task-stage-tabs button { padding-inline: 6px; font-size: 14px; }
+  .task-section-nav { gap: 4px; }
+  .task-section-nav button { font-size: 12px; padding: 7px 10px; }
+}

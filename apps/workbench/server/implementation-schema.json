@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "files", "limitations"],
+  "properties": {
+    "summary": {"type": "string"},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "beforeSha256", "afterContent", "rationale"],
+        "properties": {
+          "path": {"type": "string"},
+          "beforeSha256": {"type": "string"},
+          "afterContent": {"type": "string"},
+          "rationale": {"type": "string"}
+        }
+      }
+    }
+  }
+}

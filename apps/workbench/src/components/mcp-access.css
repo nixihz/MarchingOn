@@ -1,0 +1,27 @@
+.mcp-dialog-content { display: flex; flex-direction: column; max-height: calc(100dvh - 50px); }
+.mcp-dialog p { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+.mcp-dialog p:empty, .mcp-config [role="status"]:empty { display: none; }
+.mcp-dialog .mcp-error { color: #a51d32; }
+.mcp-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.task-dialog .mcp-actions { flex-direction: row; }
+.mcp-actions label { display: grid; gap: 4px; font-size: 14px; min-width: 0; }
+.mcp-actions input, .mcp-actions select, .mcp-config textarea {
+  min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 8px; color: var(--ink); background: var(--surface);
+}
+.mcp-actions input { width: 100%; }
+.mcp-config, .mcp-list-heading { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.mcp-config { display: grid; gap: 8px; margin-bottom: 14px; }
+.mcp-config p { margin-bottom: 0; }
+.mcp-config textarea { width: 100%; resize: vertical; font-family: monospace; }
+.mcp-list-heading, .mcp-token-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mcp-token-list { list-style: none; margin: 0; padding: 0; }
+.mcp-token-list li { padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.mcp-token-list strong, .mcp-token-list span { display: block; overflow-wrap: anywhere; }
+.mcp-token-list span { font-size: 13px; color: var(--muted); }
+.mcp-revoke { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 600px) {
+  .mcp-dialog-content { max-height: calc(100dvh - 26px); }
+  .topbar-hosted { flex-wrap: wrap; gap: 8px; }
+  .topbar-hosted .topbar-actions { width: 100%; min-width: 0; }
+  .topbar-hosted .current-user { margin-left: auto; }
+}

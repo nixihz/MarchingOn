@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="无需克隆仓库，通过 MCP 在 Codex 中接续工作。">
+  <title>安装 MarchingOn · Codex</title>
+  <link rel="stylesheet" href="/site.css">
+  <script src="/install/install.js" defer></script>
+</head>
+<body>
+  <header class="shell topbar">
+    <a class="brand" href="/">MarchingOn</a>
+    <nav aria-label="安装目录"><a href="/about/">关于</a><a href="#steps">安装步骤</a><a href="#help">常见问题</a></nav>
+  </header>
+  <main class="shell">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">在 Codex 中安装 MarchingOn</h1>
+      <p>接入 MCP 后，直接用自然语言查阅手册、记录进展和接续任务。安装不需要克隆源码，也不需要额外安装 MarchingOn CLI。</p>
+      <a class="download" href="/install/downloads/marchingon-codex.tar.gz" download>下载 Codex 安装包 <span aria-hidden="true">↓</span></a>
+      <p class="meta">包含本机 MCP、可选的 <code>marchingon</code> Skill 和六份场景说明 · <a href="/install/downloads/marchingon-codex.tar.gz.sha256">SHA-256</a></p>
+    </section>
+    <aside class="prerequisites" aria-label="安装前准备">
+      <strong>安装前准备</strong>
+      <p>连接托管工作台：直接在<a href="/">工作台</a>右上角的「MCP 接入」生成 Token 并复制 Codex 配置，跳过本机 MCP 登记。</p>
+      <p>本机 MCP 需要 Node.js 24 或更新版本；以下命令适用于 macOS、Linux 和 WSL。只有连接本机 MCP 时才需要启动本机工作台；安装包不包含工作台。</p>
+    </aside>
+    <section class="steps" id="steps" aria-labelledby="steps-title">
+      <h2 id="steps-title">安装步骤</h2>
+      <ol>
+        <li>
+          <h3>解压安装包</h3>
+          <p>假设文件保存在 <code>~/Downloads</code>。如果你另存到了其他目录，替换下方下载路径。解压到固定位置，方便 Codex 后续启动 MCP。</p>
+          <div class="command">
+            <button type="button" hidden data-copy="extract" aria-label="复制解压命令">复制</button>
+            <pre id="extract" tabindex="0"><code>mkdir -p "$HOME/.local/share/marchingon"
+tar -xzf "$HOME/Downloads/marchingon-codex.tar.gz" -C "$HOME/.local/share/marchingon"</code></pre>
+          </div>
+        </li>
+        <li>
+          <h3>仅本机使用：登记本机 MCP</h3>
+          <p>托管版已从工作台复制配置时，跳过这一步。连接本机工作台时，先用 <code>codex mcp list</code> 核对是否已有 <code>marchingon</code>；已有登记时先核对路径和端口，不要直接覆盖。首次登记执行：</p>
+          <div class="command">
+            <button type="button" hidden data-copy="mcp" aria-label="复制 MCP 登记命令">复制</button>
+            <pre id="mcp" tabindex="0"><code>codex mcp add marchingon -- "$(command -v node)" "$HOME/.local/share/marchingon/marchingon-mcp.cjs"</code></pre>
+          </div>
+          <p>MCP 默认连接 <code>127.0.0.1:4140</code> 的已有工作台。工作台端口不同就在命令末尾加 <code>--port</code> 和实际端口。登记不会启动工作台。</p>
+        </li>
+        <li>
+          <h3>新开对话，先做一次只读验证</h3>
+          <p>在 Codex 中确认能看到 <code>marchingon</code>，然后说下面这句话。把任务名称换成一项已知任务，也可以直接贴任务链接。</p>
+          <div class="command">
+            <button type="button" hidden data-copy="prompt" aria-label="复制验证示例">复制</button>
+            <pre id="prompt" tabindex="0"><code>MarchingOn 里，帮我查一下〈任务名称〉的进度，告诉我现在的状态和建议下一步。</code></pre>
+          </div>
+          <p>能回读原任务才算连通。要更新状态时，明确说要改成什么；如果 Codex 提示工具审批，核对任务和变更再批准。要跟进时，让 Codex 按改动前的记录核对一次变化。</p>
+        </li>
+        <li>
+          <h3>可选 · 安装兼容 Skill</h3>
+          <p>仅客户端需要额外指引时安装 <code>marchingon</code>。Codex 按你的目标读取对应说明，不必逐个安装。命令使用已解压的目录，不需要在终端登录下载站。不加 <code>-g</code> 则只装到当前项目。</p>
+          <div class="command">
+            <button type="button" hidden data-copy="skill" aria-label="复制 Skill 安装命令">复制</button>
+            <pre id="skill" tabindex="0"><code>npx skills@1.9.0 add "$HOME/.local/share/marchingon/marchingon" --skill marchingon -a codex -g</code></pre>
+          </div>
+        </li>
+      </ol>
+      <p class="copy-status" role="status"></p>
+    </section>
+    <section class="help" id="help" aria-labelledby="help-title">
+      <h2 id="help-title">常见问题</h2>
+      <dl>
+        <dt>没有本机工作台，能用吗？</dt>
+        <dd>可以使用托管工作台的个人 MCP 配置。尚未配好工作台时，先找维护者确认；不要把本机端口开放给其他机器。</dd>
+        <dt>工具列表有 MarchingOn，为什么查不到任务？</dt>
+        <dd>先核对本机工作台已运行、端口正确、任务确实在这个实例中，再新开 Codex 对话重试查询。只看到工具不代表工作台 API 可用。</dd>
+        <dt>能直接补充项目知识吗？</dt>
+        <dd>可以请 Codex 找到已登记的来源，并整理修改建议。维护者确认后更新原文，在工作台的「复用中心」登记和评审版本。</dd>
+        <dt>如何更新或卸载？</dt>
+        <dd>
+          <p>下载新版，解压到相同位置。使用兼容 Skill 的成员再更新 Skill；登记的文件路径和端口不变就不用重登 MCP。确认新版可用后，可用 <code>npx skills@1.9.0 remove marchingon-task -a codex -g</code> 移除旧版全局任务 Skill。若旧版是手动链接，先核对来源，再移除旧链接。</p>
+          <p>卸载新版 Skill 用 <code>npx skills@1.9.0 remove marchingon -a codex -g</code>；移除 MCP 登记用 <code>codex mcp remove marchingon</code>。两者均不删除工作台任务。</p>
+        </dd>
+      </dl>
+    </section>
+  </main>
+  <footer class="shell footer">MarchingOn · Codex 安装指南</footer>
+</body>
+</html>

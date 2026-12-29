@@ -1,0 +1,47 @@
+# 本机缓存与依赖可以从源码和锁文件重建。
+.DS_Store
+Thumbs.db
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+node_modules/
+.pnpm-store/
+dist/
+/videos/*/build/
+*.tsbuildinfo
+coverage/
+*.log
+
+# 界面截图可能保留真实姓名和内部项目名称。
+/apps/workbench/design/*.png
+/sites/marchingon-builder-map/design/*.png
+
+# 运行数据可能包含任务正文、认证信息和本机路径。
+.local/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+/artifacts/
+
+# 本地事项以 Markdown 留档，抓取结果、快照和临时脚本留在本机。
+/.scratch/**/*
+!/.scratch/**/
+!/.scratch/**/*.md
+
+# 个人 Skill 链接依赖本机安装路径；项目维护的 Skill 随源码提交。
+/.dsh/
+/.agents/skills/*
+!/.agents/skills/marchingon/
+
+# 发布包和托管状态由各自的发布流程生成。
+/sites/*.tar.gz
+/sites/*/.openai/

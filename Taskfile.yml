@@ -1,0 +1,312 @@
+version: '3'
+
+vars:
+  SITE_PORT: '{{.SITE_PORT | default "4177"}}'
+
+tasks:
+  default:
+    desc: 显示常用命令，不执行安装、构建或启动
+    dir: '.'
+    cmds:
+      - task: help
+
+  help:
+    desc: 列出全部 Task 命令
+    dir: '.'
+    cmds:
+      - task --list-all
+
+  setup:
+    desc: 按锁文件安装工作台依赖（可能联网；不启动或初始化 Conduit）
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - pnpm install --frozen-lockfile
+
+  dev:
+    desc: 前台启动 API watch 与 Vite；打开本地数据库，配置就绪时启动提供方
+    summary: |
+      复用 pnpm dev，默认 API 4140、Vite 5173、提供方 4146。
+      会打开、迁移本机 SQLite 并恢复运行记录；不要与 start 或既有工作台并行。
+      Ctrl+C 交由原开发脚本停止自有子进程；不初始化 Conduit，不执行业务发布。
+      MARCHINGON_* 通过 shell 环境传入，详见 docs/task-commands.md。
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - node ../../tools/check-workbench-ports.mjs dev
+      - pnpm dev
+
+  start:
+    aliases: [run]
+    desc: 前台运行已构建工作台；写本地数据库，不自动构建或初始化 Conduit
+    summary: |
+      复用 pnpm start，提供 dist 页面、任务 API 及配置就绪的本机提供方。
+      缺少 dist/index.html 时直接失败；先显式运行 task build。
+      会打开、迁移本机 SQLite 并恢复运行记录，不能与 dev 或既有实例并行。
+      Ctrl+C 停止本次服务及其自有预览，历史记录保留。
+    dir: 'apps/workbench'
+    preconditions:
+      - sh: test -s dist/index.html
+        msg: 缺少工作台 dist/index.html，请先运行 task build；没有自动构建或启动。
+    cmds:
+      - task: workbench:toolchain
+      - node ../../tools/check-workbench-ports.mjs start
+      - pnpm start
+
+  stop:
+    desc: 核实当前仓库工作台进程并停止，保留本地数据
+    summary: |
+      核对当前用户、真实工作目录、Node 入口和进程启动时间后发送 SIGTERM。
+      dev 模式通过开发入口关闭 API watch 与 Vite；start 模式沿用服务清理流程。
+      无实例时成功退出，等待退出约 12 秒；超时报告失败，不追加强杀。
+      支持 macOS（需要 ps、lsof）和 Linux（需要 ps、/proc），不依赖 pnpm 或 dist。
+      仅处理当前仓库工作台，不按端口杀进程，不停止独立 Conduit 或 Sites 服务。
+    dir: 'apps/workbench'
+    cmds:
+      - node ../../tools/stop-workbench.mjs
+
+  build:
+    desc: 类型检查并构建工作台 dist；不运行测试、不启停服务、不发布
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - pnpm build
+
+  test:
+    desc: 顺序运行 Python 工具与 Task 调度测试、工作台行为测试
+    dir: '.'
+    cmds:
+      - task: test:tools
+      - task: test:workbench
+
+  test:tools:
+    desc: 运行 Python 清单及 Task 调度测试（临时目录，不扫描真实业务目录）
+    dir: '.'
+    cmds:
+      - python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  test:workbench:
+    desc: 运行工作台 Node 套件及导航与使用手册的 Chromium 测试
+    summary: |
+      先运行 pnpm test，再执行导航与使用手册浏览器套件，不包含其他独立浏览器套件。
+      需要已安装的 Playwright Chromium；缺失时失败，不自动下载。
+      浏览器套件使用本次临时构建、SQLite 和随机端口，不启动日常工作台。
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - pnpm test
+      - env MARCHINGON_WORKSPACE_DIST= pnpm exec node --test tests/browser/workspace-navigation.test.mjs
+
+  lint:
+    desc: 检查服务端静态错误及前后端依赖边界；不运行应用
+    dir: 'apps/workbench'
+    preconditions:
+      - sh: test -f node_modules/eslint/bin/eslint.js
+        msg: 缺少 ESLint 依赖，请先运行 task setup；不会自动安装。
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - pnpm lint
+      - pnpm check:architecture
+
+  verification:map:
+    desc: 审计功能验收与验证入口映射；不执行验证场景或业务验收
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - pnpm check:verification
+
+  verification:loop:
+    desc: 在隔离 Git、SQLite、HTTP 与 Chromium 中验证验收返修及项目检查完整闭环
+    summary: |
+      使用固定模型替身，真实执行构建、预览、返修、双向证明、配置启用与后续任务复验。
+      例：task verification:loop -- --output /tmp/marchingon-loop-report
+      相对 --output 和 --node 路径按 apps/workbench 解析。
+      输出目录须不存在或为空；报告与阶段证据保留，退出时关闭本次自有服务。
+      缺少工具或任一阶段失败均返回非零；不安装工具，不连接日常数据库，不执行业务发布。
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - task: workbench:dependencies
+      - pnpm verify:engineering-loop {{.CLI_ARGS}}
+
+  verification:codex-skill:
+    desc: 用真实 Codex 在隔离实例验证自然语言触发 Skill 和任务状态跟进
+    summary: |
+      使用当前 OPENAI_BASE_URL 和 OPENAI_API_KEY，模型可由 MARCHINGON_CODEX_MODEL 指定。
+      预检模型通道与单工具审批；不读取日常数据库或修改日常 Codex 配置。
+      只向模型发送演练任务，输出分阶段耗时；失败退出并清理，不纳入 task check。
+      可用 -- --install-dir <已解压安装包的绝对目录> 验证分发版。
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - pnpm verify:codex-skill {{.CLI_ARGS}}
+
+  check:
+    desc: 顺序执行静态检查、验证映射审计、task test（含手册浏览器测试）和工作台构建
+    summary: |
+      任一前置步骤失败即停止，不执行最终工作台构建。
+      不运行其他独立浏览器套件、Sites 构建或业务验收。
+    dir: '.'
+    cmds:
+      - task: lint
+      - task: verification:map
+      - task: test
+      - task: build
+
+  context:inventory:
+    desc: 只读输出上下文清单 JSON；-- 后透传 --root、--max-depth
+    summary: |
+      复用 tools/context_inventory.py，默认扫描 workspace、codetree 和 Conduit 三处目录。
+      --root 的相对路径统一按仓库根目录解释；stdout 仅输出清单 JSON。
+      例：task context:inventory -- --root . --max-depth 2
+      不输出文档正文、不抓取网页、不运行仓库脚本；扫描警告需自行核对。
+    dir: '.'
+    silent: true
+    cmds:
+      - python3 tools/context_inventory.py {{.CLI_ARGS}}
+
+  preview:verify:
+    desc: 核对既有本机预览的成果、产物和 HTTP 边界；不启动预览
+    summary: |
+      例：task preview:verify -- --url http://127.0.0.1:端口/ --revision 成果ID --artifact-digest SHA256
+      参数直接传给现有 verify-preview.mjs，只接受该脚本支持的三项参数。
+      只访问指定的 127.0.0.1 HTTP 地址；两次请求各有 5 秒超时。
+    dir: 'apps/workbench'
+    cmds:
+      - task: workbench:toolchain
+      - node scripts/verify-preview.mjs {{.CLI_ARGS}}
+
+  site:build:
+    desc: 从源码生成 Sites 六个 dist 包装页并复制原脑图；不测试、不上传
+    dir: 'sites/marchingon-builder-map'
+    preconditions:
+      - sh: test -d src && test -s src/builder-map.html
+        msg: Sites 源目录或原脑图缺失，请恢复原项目文件；不自动下载或替换附件。
+    cmds:
+      - python3 build.py
+
+  site:preview:
+    desc: 前台只在 127.0.0.1 提供既有 Sites dist，默认 4177；不自动构建
+    summary: |
+      先运行 task site:build；本命令只使用 Python 静态服务展示已有 dist。
+      可用 task site:preview SITE_PORT=4178 改端口；Ctrl+C 停止本次服务。
+      仅服务 dist，不提供项目源码和本地数据库；不上传到 Sites。
+    dir: 'sites/marchingon-builder-map'
+    preconditions:
+      - sh: test -s dist/index.html && test -s dist/six-stages.html
+        msg: 缺少 Sites 产物，请先运行 task site:build；没有自动构建。
+    cmds:
+      - python3 -m http.server {{.SITE_PORT | shellQuote}} --bind 127.0.0.1 --directory dist
+
+  conduit:init:
+    desc: 显式初始化隔离 Conduit 数据库、密钥与绑定；不启动服务
+    summary: |
+      复用既有 Conduit 二进制和 PostgreSQL 容器，创建/迁移隔离数据库及本机身份。
+      写入 apps/workbench/.local/conduit-stage4，校验配置并同步能力绑定。
+      固定 stage4 配置，不受宿主演练变量影响；未登记的 Shipyard 目标在写入前拒绝。
+      只透传 init 支持的参数；默认不传 --replace-bindings。
+      使用 --replace-bindings 前须停止该隔离实例并审阅变更，见 docs/conduit-runtime.md。
+    dir: '.'
+    cmds:
+      - env MARCHINGON_REHEARSAL=stage4 python3 apps/workbench/scripts/conduit-stage4-runtime.py init {{.CLI_ARGS}}
+
+  conduit:start:
+    desc: 前台启动已初始化的隔离 Conduit 18180；不初始化、构建或接管旧实例
+    summary: |
+      使用已有二进制、web/dist、隔离数据库和运行配置；不拉取依赖、不启动容器。
+      启动现有 scheduler，可能轮询或推进已有合格步骤；不创建新的发布交付。
+      不接管 18080；Ctrl+C 停止本次隔离进程，不按端口终止其他进程。
+    dir: '.'
+    cmds:
+      - env MARCHINGON_REHEARSAL=stage4 python3 apps/workbench/scripts/conduit-stage4-runtime.py start
+
+  conduit:status:
+    desc: 只读查询隔离 Conduit 的健康、身份和绑定；不代表业务发布验收
+    dir: '.'
+    cmds:
+      - env MARCHINGON_REHEARSAL=stage4 python3 apps/workbench/scripts/conduit-stage4-runtime.py status
+
+  tools:demo:start:
+    desc: 前台启动已有 Builder 工具演练工作台 4141；不初始化、安装或创建 worktree
+    summary: |
+      固定使用 MARCHINGON_REHEARSAL=builder-tool-demo 和工作台 4141，提供方为 4147。
+      要求已登记的独立 worktree、.local/tool-demo/profile.json、独立 Conduit runtime.json 和工作台 dist。
+      缺少 Conduit 配置时须先显式运行 task tools:demo:conduit:init；启动不会自动初始化。
+      打开演练专用数据库，恢复其运行记录并按独立 Conduit 配置启动演练提供方。
+      启动前检查 4141/4147，不停止已有实例；不会调用 conduit:init 或创建工作任务。
+      在原终端 Ctrl+C 停止本次服务；task stop 可能同时匹配普通与演练工作台。
+    dir: 'apps/workbench'
+    preconditions:
+      - sh: test -s .local/tool-demo/profile.json
+        msg: 缺少已登记的演练 profile；先由维护者准备独立 worktree 与 profile.json，本命令不会创建。
+      - sh: test -s .local/tool-demo/conduit/runtime.json
+        msg: 缺少演练专用 Conduit runtime.json；请先显式运行 task tools:demo:conduit:init，本命令不会初始化。
+      - sh: test -s dist/index.html
+        msg: 缺少工作台构建，请先显式运行 task build；不会自动构建。
+    cmds:
+      - task: workbench:toolchain
+      - env MARCHINGON_REHEARSAL=builder-tool-demo MARCHINGON_PORT=4141 node ../../tools/check-workbench-ports.mjs start
+      - env MARCHINGON_REHEARSAL=builder-tool-demo MARCHINGON_PORT=4141 pnpm start
+
+  tools:demo:conduit:init:
+    desc: 显式初始化 Builder 演练专用 Conduit 数据库与身份；不启动服务
+    summary: |
+      固定 builder-tool-demo profile；写入 .local/tool-demo/conduit，数据库为 marchingon_builder_demo。
+      Conduit 地址 18181、提供方 4147，与原阶段四的数据库、身份和 journal 分开。
+      要求已有演练 profile、Conduit 二进制和运行中的 PostgreSQL；不创建 worktree 或安装依赖。
+      仅此 demo 任务透传 init 支持的参数，默认不替换既有绑定。
+      --replace-bindings 需先核实并停止对应演练实例，再审阅受影响计划。
+    dir: '.'
+    preconditions:
+      - sh: test -s apps/workbench/.local/tool-demo/profile.json
+        msg: 缺少已登记的演练 profile；没有初始化任何 Conduit 状态。
+    cmds:
+      - env MARCHINGON_REHEARSAL=builder-tool-demo python3 apps/workbench/scripts/conduit-stage4-runtime.py init {{.CLI_ARGS}}
+
+  tools:demo:conduit:start:
+    desc: 前台启动已有 Builder 演练 Conduit 18181；不初始化、构建或接管旧实例
+    summary: |
+      固定 builder-tool-demo profile，复用 .local/tool-demo/conduit 的已有配置与隔离数据库。
+      scheduler 可能继续轮询或推进已有合格步骤，不新建发布交付。
+      不启停原 18180 实例；Ctrl+C 停止本次前台进程。
+    dir: '.'
+    preconditions:
+      - sh: test -s apps/workbench/.local/tool-demo/profile.json && test -s apps/workbench/.local/tool-demo/conduit/runtime.json
+        msg: 缺少演练 profile 或已有 Conduit 配置；请先准备 profile，再显式运行 task tools:demo:conduit:init。
+    cmds:
+      - env MARCHINGON_REHEARSAL=builder-tool-demo python3 apps/workbench/scripts/conduit-stage4-runtime.py start
+
+  tools:demo:conduit:status:
+    desc: 只读核对 Builder 演练 Conduit 18181 的健康、身份与绑定
+    dir: '.'
+    preconditions:
+      - sh: test -s apps/workbench/.local/tool-demo/profile.json && test -s apps/workbench/.local/tool-demo/conduit/runtime.json
+        msg: 缺少演练 profile 或 Conduit 配置；状态查询不会初始化。
+    cmds:
+      - env MARCHINGON_REHEARSAL=builder-tool-demo python3 apps/workbench/scripts/conduit-stage4-runtime.py status
+
+  workbench:toolchain:
+    internal: true
+    dir: 'apps/workbench'
+    preconditions:
+      - sh: |
+          node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)'
+        msg: 工作台需要 Node.js 24 或更新版本，请先通过现有版本管理器切换。
+      - sh: command -v pnpm >/dev/null
+        msg: 需要已安装的 pnpm 10；请按 package.json 固定工具版本。
+      - sh: test "$(pnpm --version | cut -d . -f 1)" = 10
+        msg: 工作台使用 pnpm 10，请先切换版本；不更改业务外仓的 pnpm。
+    cmds: []
+
+  workbench:dependencies:
+    internal: true
+    dir: 'apps/workbench'
+    preconditions:
+      - sh: test -f node_modules/typescript/bin/tsc && test -f node_modules/vite/bin/vite.js
+        msg: 缺少工作台依赖，请先运行 task setup；没有自动安装依赖。
+    cmds: []

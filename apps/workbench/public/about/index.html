@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="通过 MCP 查阅项目手册、记录工作进展，在不同 Agent 中接续。">
+  <title>MarchingOn · Builder 工作台</title>
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="shell topbar">
+    <a class="brand" href="/">MarchingOn</a>
+    <nav aria-label="主导航"><a href="/install/">安装指南</a></nav>
+  </header>
+  <main class="shell">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">MarchingOn</h1>
+      <p>在 Codex 或 Claude Code 里查阅项目手册、记录决定和成果。换个会话说「继续上次的工作」，就能找回原来的依据和下一步。</p>
+      <a class="download" href="/install/">接入 MarchingOn MCP <span aria-hidden="true">→</span></a>
+    </section>
+    <section class="overview" aria-labelledby="workbench">
+      <h2 id="workbench">工作台与安装指南</h2>
+      <dl>
+        <dt>托管工作台</dt>
+        <dd><a href="/">打开工作台</a>。任务、状态与证据保存在托管平台的 SQLite 持久卷，与本机任务库相互独立。</dd>
+        <dt>Codex 接入</dt>
+        <dd>默认只需配置 MCP。客户端需要额外指引时，可安装兼容 Skill。<a href="/install/">查看安装步骤</a>，不需要克隆源码。</dd>
+      </dl>
+    </section>
+  </main>
+  <footer class="shell footer">MarchingOn · Builder 工作台</footer>
+</body>
+</html>

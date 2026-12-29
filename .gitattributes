@@ -1,0 +1,2 @@
+# Markdown 行尾双空格用于显式换行，保留已有文档的排版语义。
+*.md whitespace=-blank-at-eol

@@ -1,0 +1,70 @@
+.user-manual {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 36px clamp(24px, 4vw, 56px) 56px;
+}
+.manual-inner { max-width: 1040px; margin-inline: auto; }
+.manual-header h1 { width: fit-content; margin-block: 6px 4px; font-size: clamp(28px, 4vw, 38px); line-height: 1.35; }
+.manual-kicker { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.manual-kicker svg { color: var(--accent-ink); }
+.manual-header > p:last-child, .manual-summary { color: var(--muted); }
+.manual-roles { display: flex; gap: 24px; margin-top: 16px; border-bottom: 1px solid var(--line); }
+.manual-roles a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 2px 7px;
+  border-bottom: 3px solid transparent;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+.manual-roles a[aria-current=page] { color: var(--accent-ink); border-bottom-color: var(--accent); }
+.manual-boundary {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-block: 18px 28px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--subtle-surface);
+  color: var(--muted);
+  font-size: 14px;
+}
+.manual-boundary svg { margin-top: 3px; }
+.manual-boundary strong { color: var(--ink); }
+.manual-layout {
+  display: grid;
+  grid-template-columns: minmax(152px, 192px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 4vw, 48px);
+}
+.manual-toc { position: sticky; top: 20px; border-inline-end: 1px solid var(--line); padding-inline-end: 14px; }
+.manual-toc h2 { font-size: 14px; color: var(--muted); }
+.manual-toc ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.manual-toc a { display: block; padding: 7px 0; color: var(--ink); font-size: 14px; text-decoration: none; }
+.manual-guide { max-width: 72ch; }
+.manual-guide > h2 { font-size: 24px; margin-bottom: 5px; }
+.manual-section { margin-top: 24px; padding-top: 23px; border-top: 1px solid var(--line); }
+.manual-section h3 { width: fit-content; font-size: 20px; scroll-margin-block-start: 24px; }
+.manual-section h3:target { color: var(--accent-ink); }
+.manual-path { margin-top: 8px; color: var(--muted); font-size: 14px; }
+.manual-path strong { margin-inline-end: 8px; color: var(--ink); }
+.manual-section ol { padding-inline-start: 24px; margin: 14px 0 0; }
+.manual-section li { padding-inline-start: 4px; }
+.manual-section li + li { margin-top: 8px; }
+.manual-section li::marker { color: var(--accent-ink); font-weight: 600; }
+.manual-note { margin-top: 16px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); color: var(--muted); font-size: 14px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .manual-roles a:hover, .manual-toc a:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; }
+}
+
+@media (max-width: 760px) {
+  .user-manual { flex: none; overflow: visible; padding: 24px 18px 40px; }
+  .manual-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .manual-toc { position: static; border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 0 0 12px; }
+  .manual-toc a { padding: 9px 0; }
+}

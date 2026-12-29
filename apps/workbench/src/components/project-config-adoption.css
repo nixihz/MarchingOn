@@ -1,0 +1,61 @@
+.setup-config-adoption {
+  margin-bottom: 28px;
+  padding: 22px;
+  border: 1px solid #dce3db;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.setup-config-adoption h3 {
+  margin-top: 0;
+}
+
+.setup-version-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  margin: 20px 0;
+}
+
+.setup-version-comparison > div {
+  padding: 14px 16px;
+  border-left: 2px solid #cbd8cd;
+  min-width: 0;
+}
+
+.setup-version-comparison > div:last-child {
+  border-left-color: var(--accent);
+}
+
+.setup-version-comparison dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.setup-version-comparison dd {
+  margin: 6px 0 0;
+}
+
+.setup-version-comparison strong {
+  display: block;
+  font-size: 20px;
+}
+
+.setup-version-comparison code {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .setup-config-adoption {
+    padding: 16px;
+  }
+
+  .setup-version-comparison {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}

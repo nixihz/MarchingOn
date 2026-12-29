@@ -1,0 +1,29 @@
+.project-access { overflow: auto; min-width: 0; flex: 1; }
+.project-access > div { margin: 0 auto; max-width: 980px; padding: 32px clamp(18px, 4vw, 52px) 56px; overflow-wrap: anywhere; }
+.project-access h1 { font-size: 28px; }
+.project-access h2 { display: flex; align-items: center; gap: 9px; font-size: 20px; }
+.project-access header, .project-access li { display: flex; align-items: center; gap: 20px; justify-content: space-between; }
+.project-access section { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 23px; }
+.project-access p, .project-access small, .project-access details { color: var(--muted); font-size: 14px; margin-top: 6px; display: block; }
+.project-access summary { cursor: pointer; }
+.project-access [role=alert] { color: var(--error); display: flex; align-items: center; gap: 8px; }
+.project-access ul { padding: 0; margin: 12px 0; }
+.project-access li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.project-access li > div { flex: 1; min-width: 0; }
+.project-access li > span { min-width: 4em; }
+.project-access form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) auto; gap: 14px; align-items: end; margin-top: 20px; }
+.project-access form p { grid-column: 1 / -1; color: var(--ink); }
+.project-access label { font-size: 14px; min-width: 0; }
+.project-access select { width: 100%; padding: 0 10px; margin-top: 5px; }
+.project-access .button { min-height: 40px; }
+.access-table { position: relative; overflow-x: auto; margin: 12px 0; }
+.access-table table { border-collapse: collapse; width: 100%; font-size: 14px; white-space: nowrap; }
+.access-table td, .access-table th { text-align: center; padding: 9px; border-bottom: 1px solid var(--line); font-weight: 400; }
+.access-table th:first-child { text-align: left; }
+.access-table thead { background: var(--subtle-surface); }
+.access-table svg { color: var(--success); vertical-align: middle; }
+@media (max-width: 760px) {
+  .project-access form { grid-template-columns: minmax(0, 1fr); }
+  .project-access li { gap: 10px; }
+  .project-access h1 { font-size: 24px; }
+}

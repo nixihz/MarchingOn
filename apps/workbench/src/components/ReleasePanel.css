@@ -1,0 +1,12 @@
+.release-guide { margin-bottom: 1rem; padding-block: .75rem; border-block: 1px solid var(--line); }
+.release-guide p { margin: 0 0 .5rem; }
+.release-guide ol { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; margin: 0; padding: 0; }
+.release-guide [aria-current="step"] { border-color: var(--accent); color: var(--accent-ink); }
+.release-fixed-source { min-width: 0; }
+.release-fixed-source code { overflow-wrap: anywhere; font-size: .8rem; }
+.release-panel h3[tabindex="-1"] { scroll-margin-block: 1rem; }
+.release-boundary > .text-button { margin-top: 8px; min-height: 36px; }
+.delivery-outcome-form fieldset { min-width: 0; border: 0; padding: 0; margin: 20px 0 0; }
+.delivery-outcome-form legend { font-size: 14px; font-weight: 600; }
+.delivery-outcome-summary { margin-top: 14px; overflow-wrap: anywhere; }
+.delivery-outcome-summary > p { margin-top: 8px; }

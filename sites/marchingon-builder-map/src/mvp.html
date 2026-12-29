@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MarchingOn · 第一版 MVP</title>
+<style>
+:root{color-scheme:light;--bg:#fafaf7;--ink:#25352f;--muted:#5c6b63;--line:#dce3db;--panel:#fff;--soft:#eef3ed;--green:#25644c;--green-soft:#e7f1e8;--human:#8d5a20;--human-soft:#fcf3e5;--agent:#286b54;--agent-soft:#eef6ef;--tool:#416986;--tool-soft:#eff5f9;--new:#725884;--new-soft:#f4eff8;--reuse:#4c735a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--green);outline-offset:4px}button:active{transform:translateY(1px)}h1,h2,h3,p{margin:0}a{color:var(--green)}main{max-width:1220px;margin:auto;padding:44px 40px 58px}
+.eyebrow{font-size:11px;letter-spacing:.15em;color:var(--green);font-weight:650;margin-bottom:13px}.hero{display:grid;grid-template-columns:1fr 285px;gap:45px;align-items:end}h1{font-size:clamp(31px,4.2vw,49px);line-height:1.2;letter-spacing:-.05em;font-weight:650}.lead{max-width:720px;color:var(--muted);font-size:16px;margin-top:18px}.northstar{border-left:2px solid var(--line);padding-left:20px}.northstar span{display:block;color:var(--muted);font-size:11px;margin-bottom:7px}.northstar strong{font-weight:600;font-size:15px}.northstar small{display:block;color:var(--muted);font-size:11px;margin-top:9px}.section{margin-top:50px}.section-head{display:flex;justify-content:space-between;align-items:end;gap:22px;margin-bottom:17px}.section-head h2{font-size:24px;font-weight:600;letter-spacing:-.035em}.section-head p{font-size:12px;color:var(--muted);max-width:450px;text-align:right}.kicker{display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;margin-bottom:5px}.contract{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}.contract-top{padding:22px 25px;background:var(--soft);display:flex;justify-content:space-between;gap:24px;align-items:center}.contract-top strong{font-size:17px;font-weight:600}.contract-top span{font-size:12px;color:var(--green);white-space:nowrap}.contract-body{padding:22px 25px;display:grid;grid-template-columns:1fr 1fr;gap:22px}.contract-body p{font-size:13px;color:var(--muted)}.contract-body strong{font-size:13px;font-weight:600}.contract-body .excludes{border-left:1px solid var(--line);padding-left:22px}.excludes strong{color:var(--human)}.flow-wrap{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 20px}.flow{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px}.flow button{text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:12px 10px;min-height:76px}.flow button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}.flow button span{display:block;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}.flow button[aria-pressed=true] span{color:#d9eee1}.flow button strong{display:block;font-size:12px;font-weight:600;margin-top:3px;line-height:1.4}.flow-detail{border-top:1px solid var(--line);margin-top:17px;padding-top:16px;display:grid;grid-template-columns:105px 1fr 1fr;gap:15px;align-items:start}.flow-detail .detail-label{font-size:11px;color:var(--green);font-weight:600}.flow-detail p{font-size:13px;color:var(--muted)}.flow-detail strong{color:var(--ink);font-weight:550}.badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:99px;border:1px solid currentColor;margin-left:5px;vertical-align:1px}.reuse{color:var(--reuse)}.adapter{color:var(--green)}.build{color:var(--new)}.matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.card{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:19px 18px;min-height:212px}.card-head{display:flex;justify-content:space-between;gap:10px;align-items:start}.card h3{font-size:16px;font-weight:600}.card .status{font-size:10px;border:1px solid currentColor;border-radius:99px;padding:2px 7px;white-space:nowrap}.card p{font-size:12px;color:var(--muted);margin-top:10px}.card ul{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:7px}.card li{font-size:12px;padding-left:14px;position:relative}.card li::before{content:"";position:absolute;left:1px;top:.7em;width:5px;height:5px;border-radius:50%;background:var(--green)}.card li strong{font-weight:550}.card.reuse-card{background:var(--agent-soft)}.card.new-card{background:var(--new-soft)}.card.tool-card{background:var(--tool-soft)}.card.human-card{background:var(--human-soft)}.mini-table{border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}.mini-row{display:grid;grid-template-columns:150px 150px 1fr;gap:18px;padding:14px 18px;border-top:1px solid var(--line);align-items:start}.mini-row:first-child{border-top:0;background:var(--soft);font-size:11px;color:var(--muted)}.mini-row strong{font-size:13px;font-weight:600}.mini-row p{font-size:12px;color:var(--muted)}.mini-row .mark{font-size:11px;font-weight:600}.task-list{display:grid;gap:8px}.task{border:1px solid var(--line);border-radius:11px;background:var(--panel);padding:15px 16px;display:grid;grid-template-columns:32px 145px 1fr 190px;gap:14px;align-items:start}.task .num{font-size:11px;color:var(--green);font-variant-numeric:tabular-nums;padding-top:2px}.task h3{font-size:13px;font-weight:600}.task .owner{font-size:11px;color:var(--green);margin-top:2px}.task p{font-size:12px;color:var(--muted)}.task .accept{font-size:12px}.task .accept strong{font-size:11px;color:var(--green);display:block;margin-bottom:2px}.gate-strip{margin-top:22px;border:1px solid #b3cfba;border-radius:12px;padding:18px 20px;background:var(--green-soft);display:grid;grid-template-columns:155px 1fr;gap:20px}.gate-strip strong{font-size:12px;color:var(--green)}.gate-strip p{font-size:13px}.out{border:1px dashed #b5bfb8;border-radius:12px;padding:18px 20px;background:transparent;display:grid;grid-template-columns:145px 1fr;gap:20px}.out strong{font-size:12px;color:var(--human)}.out p{font-size:12px;color:var(--muted)}footer{margin-top:40px;border-top:1px solid var(--line);padding-top:18px;display:flex;justify-content:space-between;gap:20px;font-size:11px;color:var(--muted)}footer span{color:var(--green);white-space:nowrap}
+.task-item{border:1px solid var(--line);border-radius:11px;background:var(--panel);overflow:hidden}.task-item summary{cursor:pointer;list-style:none;padding:16px 20px;display:grid;grid-template-columns:38px 1fr 60px 18px;gap:15px;align-items:center}.task-item summary::-webkit-details-marker{display:none}.task-id{font-size:12px;color:var(--green);font-weight:600}.task-item summary strong{font-size:14px;font-weight:600}.task-item summary small{display:block;font-size:11px;color:var(--muted);margin-top:2px}.task-status{font-size:10px;color:var(--muted);border:1px solid var(--line);padding:2px 6px;border-radius:4px;text-align:center}.expand{color:var(--green);font-size:18px}.task-item[open] .expand{transform:rotate(45deg)}.task-item[open] summary{background:var(--soft)}.task-detail{padding:20px 24px;display:grid;grid-template-columns:1fr 1fr;gap:20px 26px;border-top:1px solid var(--line)}.task-detail span{display:block;font-size:11px;color:var(--green);font-weight:600;margin-bottom:5px}.task-detail p{font-size:13px;color:var(--ink)}.task-detail .failure span{color:var(--human)}.source-note{font-size:12px;color:var(--muted);margin-top:15px;padding:13px 16px;border-left:2px solid var(--green);background:var(--soft)}code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.95em;overflow-wrap:anywhere}
+@media(max-width:650px){.task-item summary{padding:14px 12px;grid-template-columns:31px 1fr 53px 12px;gap:8px}.task-detail{padding:16px;grid-template-columns:1fr;gap:16px}.task-item summary strong{font-size:13px}}
+@media(hover:hover) and (pointer:fine){.flow button:not([aria-pressed=true]):hover,.card:hover,.task:hover{border-color:var(--green)}}
+@media(max-width:980px){main{padding:34px 24px 45px}.hero{grid-template-columns:1fr 230px;gap:25px}.flow{grid-template-columns:repeat(4,minmax(0,1fr))}.matrix{grid-template-columns:repeat(2,minmax(0,1fr))}.task{grid-template-columns:30px 135px 1fr}.task .accept{grid-column:3}.mini-row{grid-template-columns:130px 130px 1fr}}
+@media(max-width:650px){main{padding:28px 16px 35px}.hero{display:block}.northstar{margin-top:20px;padding-left:13px}.lead{font-size:14px}.section{margin-top:37px}.section-head{display:block}.section-head p{text-align:left;margin-top:7px}.contract-top{display:block;padding:18px}.contract-top span{display:block;margin-top:6px}.contract-body{grid-template-columns:1fr;padding:18px;gap:17px}.contract-body .excludes{border-left:0;border-top:1px solid var(--line);padding-left:0;padding-top:15px}.flow-wrap{padding:14px 11px;overflow:hidden}.flow{display:flex;overflow-x:auto;gap:7px;padding-bottom:3px}.flow button{min-width:102px;min-height:70px}.flow-detail{grid-template-columns:1fr;gap:8px}.matrix{grid-template-columns:1fr}.card{min-height:0}.mini-row{grid-template-columns:1fr;gap:4px;padding:13px 15px}.mini-row:first-child{display:none}.task{grid-template-columns:27px 1fr;gap:5px 10px;padding:14px}.task h3{font-size:14px}.task>p{grid-column:2}.task .accept{grid-column:2;border-top:1px solid var(--line);padding-top:8px;margin-top:3px}.gate-strip,.out{grid-template-columns:1fr;gap:6px;padding:16px}.gate-strip p,.out p{font-size:12px}footer{display:block}footer span{display:block;margin-top:8px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}button:active{transform:none}}
+</style>
+</head>
+<body>
+<main>
+<header class="hero">
+  <div><p class="eyebrow">MARCHINGON / MVP 0.2</p><h1>从真实任务开始，<br>把缺的能力长出来。</h1><p class="lead">先用人、现有 Agent 和代码工具跑通一个样板，再把经过验证的重复步骤做成最薄工作台。完整交付仍是目标；首版明确保留人的判断与发布操作。</p></div>
+  <aside class="northstar"><span>这次修正的是起点</span><strong>知识尚待补齐<br>代码管理已有工具<br>交付系统仍在构想</strong><small>已有规划、原型或文件，不等于已可集成</small></aside>
+</header>
+
+<section class="section" aria-labelledby="baseline-heading">
+  <div class="section-head"><div><span class="kicker">01 / 按实际起点建设</span><h2 id="baseline-heading">三项资产，三种不同成熟度</h2></div><p>以团队确认的现状作为可用性基线，不再假定三块基础设施已经成熟。</p></div>
+  <div class="matrix">
+    <article class="card human-card"><div class="card-head"><h3>workspace</h3><span class="status adapter">知识不完整</span></div><p>已有代码、说明和零散知识，尚不能自动回答整个项目的问题。</p><ul><li><strong>先补：</strong>一个任务所需的业务含义、页面与接口入口、规则、检查及发布路径。</li><li><strong>做法：</strong>Agent 找线索，人核实关键事实，记录来源、版本、缺口与负责人。</li><li><strong>暂不建：</strong>全公司知识图谱或全仓语义检索平台。</li></ul></article>
+    <article class="card tool-card"><div class="card-head"><h3>codetree</h3><span class="status reuse">代码管理工具</span></div><p>管理分支、worktree 与代码状态，只承担代码副本准备。</p><ul><li><strong>复用：</strong>代码隔离、创建 / 接手、路径与脏状态查询。</li><li><strong>另行验证：</strong>依赖、服务启动、预览地址、运行资源与 Agent 交接。</li><li><strong>调用边界：</strong>先检查；不把 create 当重复接续，不自动覆盖或删除。</li></ul></article>
+    <article class="card new-card"><div class="card-head"><h3>Conduit</h3><span class="status build">交付概念</span></div><p>保留可视化交付与操作上下文的方向，不把它作为首版运行底座。</p><ul><li><strong>这次先做：</strong>结构化发布清单、人的操作与确认、具体版本和结果证据。</li><li><strong>后续再定：</strong>从真实样板中提炼 Conduit 的状态、动作与自动化边界。</li><li><strong>不作前提：</strong>可用发布内核、固定技术栈、自动授权或恢复能力。</li></ul></article>
+  </div>
+  <p class="source-note">上一版“复用 Conduit 内核 + 六组适配 + 四个新 Skill”的起点已撤回。知识、运行环境与交付能力，需要在真实任务上分别验证。</p>
+</section>
+
+<section class="section">
+  <div class="contract">
+    <div class="contract-top"><strong>首选样板：demo-demand 现有列表的低风险筛选改动</strong><span>候选场景 · B0 确认</span></div>
+    <div class="contract-body"><p><strong>保留完整终点：</strong>从真实 Meegle 需求、实现预览、返修验证到验收合并，再由有权限的人经当前真实系统发布，完成线上验收、实际使用与反馈回流。</p><p class="excludes"><strong>缩小实现范围：</strong>一个项目、一个活跃任务、一种现有 Agent 宿主。具体字段、人员、预览与发布路径尚待确认；不引入数据库迁移、共享协议包发布或新权限模型。</p></div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="flow-heading">
+  <div class="section-head"><div><span class="kicker">02 / 完整交付，显式人工步骤</span><h2 id="flow-heading">先把流程走通，再减少搬运</h2></div><p>发布由有权限的人执行；工作台保存依据和结果，不将人工步骤伪装成自动完成。</p></div>
+  <div class="flow-wrap"><div class="flow" role="group" aria-label="MVP 交付流程">
+    <button data-flow="0" aria-pressed="true"><span>01</span><strong>选真实需求</strong></button>
+    <button data-flow="1" aria-pressed="false"><span>02</span><strong>补任务知识</strong></button>
+    <button data-flow="2" aria-pressed="false"><span>03</span><strong>准备与运行</strong></button>
+    <button data-flow="3" aria-pressed="false"><span>04</span><strong>实现与预览</strong></button>
+    <button data-flow="4" aria-pressed="false"><span>05</span><strong>独立验证</strong></button>
+    <button data-flow="5" aria-pressed="false"><span>06</span><strong>验收与合并</strong></button>
+    <button data-flow="6" aria-pressed="false"><span>07</span><strong>人工发布</strong></button>
+    <button data-flow="7" aria-pressed="false"><span>08</span><strong>验收与反馈</strong></button>
+  </div><div class="flow-detail" aria-live="polite"><span class="detail-label" data-flow-label>任务起点</span><p data-flow-human><strong>Builder：</strong>选择真实需求，明确价值、范围和验收</p><p data-flow-proof><strong>交接产物：</strong>Meegle 引用、负责人、成功场景与未知项</p></div></div>
+</section>
+
+<section class="section" aria-labelledby="cap-heading">
+  <div class="section-head"><div><span class="kicker">03 / 最小建设范围</span><h2 id="cap-heading">一个任务页，一个本地连接器</h2></div><p>先做记录与连接；只有经过样板验证的步骤，才进入工具适配。</p></div>
+  <div class="contract">
+    <div class="contract-body"><p><strong>持久任务页与记录：</strong>关联业务事项，保存目标、资料缺口、当前代码版本、预览、检查、决定、下一步与人工发布记录。关闭页面不丢现场；任务状态与业务事项、实际发布结果分开。</p><p class="excludes"><strong>最小本地连接器：</strong>连接一种现有 Agent 宿主与代码目录，调用已登记的预览 / 检查命令，自动回存上下文与结果引用。技术选型由样板约束决定，不预设扩展 Conduit。</p></div>
+  </div>
+  <div class="mini-table" style="margin-top:16px">
+    <div class="mini-row"><span>类别</span><span>首版决定</span><span>职责与验收边界</span></div>
+    <div class="mini-row"><strong>工具组 · 01</strong><span class="mark build">任务资料与记录</span><p><code>task.context / read / record</code>：读取经过核实的任务知识、保存版本与证据。先做单场景入口，不承诺自动补全知识。</p></div>
+    <div class="mini-row"><strong>工具组 · 02</strong><span class="mark adapter">代码准备与查询</span><p><code>code.prepare / inspect</code>：调用 codetree 准备或接续代码副本。运行环境、服务依赖与资源状态单独检查，不能因 worktree 已建就判定可运行。</p></div>
+    <div class="mini-row"><strong>工具组 · 03</strong><span class="mark adapter">预览与验证</span><p><code>preview / verify</code>：运行样板验证过的命令，记录预览地址、被测版本、检查结果和失败原因。旧版本证据不能放行新变更。</p></div>
+    <div class="mini-row"><strong>Agent 与宿主交接</strong><span class="mark reuse">两种职责</span><p>主 Agent 实现，独立验证角色检查；可以在现有宿主中用两次独立运行完成。验证一种实际 CLI / API / 本地交接方式，避免复制聊天记录。不支持自动启动或取消时明示，先留人工交接，不伪报自动恢复。</p></div>
+    <div class="mini-row"><strong>Skill</strong><span class="mark build">先补一份方法</span><p><code>builder-task-runbook</code> 覆盖目标、知识缺口、实现、独立验证、接续和人工发布。现有列表页 Skill、Meegle 方法经过本任务验证后复用。Conduit Skill 仅作设计参考，暂不要求四份新 Skill。</p></div>
+    <div class="mini-row"><strong>发布与反馈</strong><span class="mark adapter">人执行，留证据</span><p>页面列明具体版本、目标、操作人、必要确认、检查、恢复办法与外部结果依据；支持人工核验登记。没有结果证据时保持待核实，不能随意勾选“完成”。</p></div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="task-heading">
+  <div class="section-head"><div><span class="kicker">04 / 先验证，再产品化</span><h2 id="task-heading">七个任务，从样板到工作台</h2></div><p>B0–B2 验证真实做法；B3–B5 实现最薄产品；B6 才做产品终验。实际人员待指派。</p></div>
+  <div class="task-list"><details class="task-item" open><summary><span class="task-id">B0</span><span><strong>选真实需求，人工走查现有路径</strong><small>依赖 无</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>Builder / 模块 / 发布负责人</p></div><div><span>产物</span><p>真实业务事项、范围、负责人；从代码到检查、合并、发布与核验的当前操作清单。</p></div><div class="success"><span>成功验收</span><p>各步骤都有实际操作者、可访问入口、结果依据和恢复方法；确认候选筛选改动满足低风险边界。</p></div><div class="failure"><span>失败 / 反例验收</span><p>缺少运行或人工发布路径时标出缺口并找负责人；不能用概念、接口文档或假数据声称已走通。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B1</span><span><strong>补齐单场景最小知识包</strong><small>依赖 B0</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>模块负责人 / Builder / Agent</p></div><div><span>产物</span><p>本任务的业务含义、页面与接口、规则、依赖、命令、发布路径；来源、版本与未解决问题。</p></div><div class="success"><span>成功验收</span><p>另一名执行者能够定位代码并按已核实方法检查；关键业务判断由人确认，资料缺口可追踪。</p></div><div class="failure"><span>失败 / 反例验收</span><p>资料过期、命令不可用或关键规范缺失时明确停止在哪一步；不把猜测写成事实，不等待全库补齐。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B2</span><span><strong>用现有工具走通人工辅助样板</strong><small>依赖 B1</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>Builder / 工程支持 / 发布负责人</p></div><div><span>产物</span><p>现有 Agent 实现、codetree 代码副本、可试用预览、独立验证、必要审查、人工发布和线上验收记录。</p></div><div class="success"><span>成功验收</span><p>完整走过一次真实交付，至少记录一次反馈与返修；每个需要人工搬运、补资料或代操作的步骤都留下事实。</p></div><div class="failure"><span>失败 / 反例验收</span><p>仅代码、MR 或测试环境成功不算全链路；工程师代操作必须如实记录，样板走通不算工作台 MVP 完成。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B3</span><span><strong>新建持久任务页与证据记录</strong><small>依赖 B2</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>平台实现者 / Builder</p></div><div><span>产物</span><p>目标、业务项引用、资料缺口、版本、预览、检查、必要决定、执行记录和下一步的共享页面。</p></div><div class="success"><span>成功验收</span><p>重开页面后现场仍在；可查谁在什么版本上作出什么决定。业务事项保持原事实源，Agent 自述不能直接变更验收。</p></div><div class="failure"><span>失败 / 反例验收</span><p>缺证据或旧版本验证不能标完成；访问不属于当前用户的任务范围被拒；手工录入与工具结果明确区分。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B4</span><span><strong>连接少量重复动作与现有宿主</strong><small>依赖 B2 + B3</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>集成实现者 / 工程支持</p></div><div><span>产物</span><p>任务资料读写、codetree 代码查询 / 准备、登记的预览 / 验证命令；一种实际宿主交接方式。</p></div><div class="success"><span>成功验收</span><p>任务上下文与结果通过 CLI、API 或本地连接器传递，不靠复制聊天记录。已有代码修改保留；预览与检查关联真实版本。</p></div><div class="failure"><span>失败 / 反例验收</span><p>若仍需工程师逐次搬运上下文并启动宿主，明示限制，该演练不算完整产品验收。旧进程状态未知时不新增写入；不假报恢复或取消成功。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B5</span><span><strong>发布清单、人工确认与反馈入口</strong><small>依赖 B2 + B3；与 B4 可并行</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>产品 / 平台实现者 / 发布负责人</p></div><div><span>产物</span><p>版本、目标、检查、恢复办法、操作人、必要确认、外部结果依据、线上验收及反馈分流。</p></div><div class="success"><span>成功验收</span><p>真实发布由有权限的人执行，记录对应版本和核验依据；线上未达标回调查，新目标关联需求。无需先实现 Conduit。</p></div><div class="failure"><span>失败 / 反例验收</span><p>不得无依据勾完成；版本变化使原确认需重新核实；结果未知保持待核实，不能自动重发或把手工执行标成自动。</p></div></div></details>
+<details class="task-item" ><summary><span class="task-id">B6</span><span><strong>非研发 Builder 通过工作台终验</strong><small>依赖 B3 + B4 + B5</small></span><span class="task-status">待实施</span><span class="expand" aria-hidden="true">+</span></summary><div class="task-detail"><div><span>建议负责角色 · 人员待指派</span><p>非研发 Builder / 质量 / 发布负责人</p></div><div><span>产物</span><p>一次通过最薄工作台推进的真实交付、实际采用、反馈回流与接续记录；人工介入清单。</p></div><div class="success"><span>成功验收</span><p>Builder 持续主责，目标与证据不反复搬运；独立验证与必要审查成立，人工发布有依据，线上验收及实际使用成立。</p></div><div class="failure"><span>失败 / 反例验收</span><p>若仍靠工程师持续搬运目标、代码和测试命令，则产品未通过。仅样板演练、页面演示或测试发布不能代替终验。</p></div></div></details></div>
+  <div class="gate-strip"><strong>两道不同的门槛</strong><p><strong>样板走通：</strong>人和现有 Agent 完成真实交付，找到资料与操作缺口。<br><strong>MVP 通过：</strong>非研发 Builder 在最薄工作台主责推进，目标与证据无需反复搬运，真实结果已采用。允许专家审查与人工发布；不能靠工程师持续复制目标、代码和测试命令维持流程。</p></div>
+</section>
+
+<section class="section">
+  <div class="section-head"><div><span class="kicker">05 / 从流程中提炼 Conduit</span><h2>发布清单先可用，自动执行后验证</h2></div><p>先记录真实动作和失败方式，再决定哪些值得自动化。</p></div>
+  <div class="out"><strong>后续再建设</strong><p>完整知识库、通用任务编排、Agent 调度框架、自动生产发布、发布幂等与回调系统、多仓协调、批量发版、多模型路由与工具市场。Conduit 的产品边界从样板中的清单、状态、证据和人工决定提炼，不作为首版前置依赖。</p></div>
+  <p class="source-note">重启后先读取持久记录并核实代码、旧进程和外部操作；不承诺恢复原进程，也不自动重试结果未知的操作。未确认旧写入者结束时，不启动新的目录写入。</p>
+</section>
+<footer><p>MVP 基线 0.2 · 2026.11.13<br>按团队确认的实际起点修订。B0–B6 均待实施；本页是规划说明，不是已接通的工作台。首个业务事项、人员和真实发布路径仍待确认。</p><span>真实交付不降级，自动化按证据增加。</span></footer>
+</main>
+<script>
+const flowData=[
+["任务起点","Builder：选择真实需求，明确价值、范围和验收","交接产物：Meegle 引用、负责人、成功场景与未知项"],
+["补齐知识","人 + Agent：从代码、文档和访谈补齐本任务资料","最小知识包：业务含义、入口、规则、命令、发布路径与来源版本"],
+["分别验证","codetree：只准备代码；工程支持核实依赖与运行方式","就绪依据：代码路径、分支、脏状态、可运行命令与宿主交接"],
+["实现结果","主 Agent：修改、自检并给出可操作预览","版本化成果：变更、当前提交、预览与局部检查结果"],
+["独立检查","验证角色：按验收场景检查当前版本并复现缺陷","验证证据：通过、失败、未覆盖范围；失败回实现再验"],
+["合并前","Builder：试用验收；模块负责人按规则审查","状态交接：验收与合并分别记录，合并后仍待发布"],
+["人工执行","发布负责人：按现行权限，在已核实的真实系统执行","发布记录：具体版本、目标、操作人、检查、外部依据与核验时间"],
+["有效结果","Builder：线上验收并实际使用，提交后续反馈","闭环记录：原目标缺口回原任务，新目标建立关联需求；未知结果不结案"]
+];
+document.querySelectorAll("[data-flow]").forEach(tab=>tab.addEventListener("click",()=>{
+ const i=Number(tab.dataset.flow);document.querySelectorAll("[data-flow]").forEach(x=>x.setAttribute("aria-pressed",String(x===tab)));
+ const [label,human,proof]=flowData[i];document.querySelector("[data-flow-label]").textContent=label;
+ for(const [selector,text] of [["[data-flow-human]",human],["[data-flow-proof]",proof]]){const at=text.indexOf("："),field=document.querySelector(selector);field.replaceChildren();const strong=document.createElement("strong");strong.textContent=text.slice(0,at+1);field.append(strong,text.slice(at+1));}
+}));
+let lastHeight=0;
+function resize(){const height=Math.ceil(document.body.getBoundingClientRect().height);if(height!==lastHeight){lastHeight=height;parent.postMessage({type:"marchingon-content-height",height},"*");}}
+new ResizeObserver(resize).observe(document.body);document.fonts.ready.then(resize);document.querySelectorAll("details").forEach(el=>el.addEventListener("toggle",resize));
+</script>
+</body>
+</html>

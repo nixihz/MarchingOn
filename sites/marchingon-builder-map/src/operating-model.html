@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MarchingOn · 协作模型</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#fafaf8;--ink:#202c2a;--muted:#5d6964;--line:#dfe5df;--panel:#fff;--soft:#f0f3ee;--accent:#22684f;--accent-soft:#e7f1e9;--human:#985b29;--human-soft:#faf0e3;--flow:#3b6c8e;--flow-soft:#edf3f8;--agent:#756099;--agent-soft:#f1edf8;--tool:#327361;--tool-soft:#eaf3ee; }
+    * { box-sizing:border-box; }
+    body { margin:0;background:var(--bg);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.65; }
+    button { font:inherit;cursor:pointer;color:inherit; }
+    button:focus-visible,summary:focus-visible { outline:3px solid var(--accent);outline-offset:4px; }
+    button:active { transform:scale(.98); }
+    main { max-width:1180px;margin:auto;padding:50px 40px 58px; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:clamp(30px,4.7vw,50px);letter-spacing:-.055em;line-height:1.25;font-weight:650; }
+    h2 { font-size:25px;line-height:1.4;letter-spacing:-.035em;font-weight:600; }
+    h3 { font-size:17px;font-weight:600; }
+    .eyebrow { color:var(--accent);font-size:12px;letter-spacing:.13em;font-weight:600;margin-bottom:15px; }
+    .hero { display:grid;grid-template-columns:1fr 260px;gap:36px;align-items:end; }
+    .lead { margin-top:18px;max-width:640px;color:var(--muted);font-size:16px; }
+    .northstar { padding-left:22px;border-left:2px solid var(--line); }
+    .small-label { font-size:12px;color:var(--muted);margin-bottom:8px;display:block; }
+    .northstar p { font-size:17px; }
+    .northstar small { display:block;margin-top:10px;color:var(--muted);font-size:12px; }
+    .section { margin-top:54px; }
+    .section-heading { display:flex;gap:16px;justify-content:space-between;align-items:end;margin-bottom:20px; }
+    .section-heading p { color:var(--muted);font-size:13px; }
+    .number { color:var(--muted);font-size:12px;display:block;margin-bottom:7px;letter-spacing:.08em; }
+    .four { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px; }
+    .category { text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:23px 20px;display:grid;gap:12px;align-content:start;transition:border-color 140ms,background 140ms;min-width:0; }
+    .category[aria-pressed=true] { border-color:var(--category);background:var(--category-soft); }
+    .category .category-top { display:flex;justify-content:space-between;align-items:center;gap:8px; }
+    .category .tag { color:var(--category);font-size:12px;font-weight:600;letter-spacing:.05em; }
+    .category .pick { color:var(--muted);font-size:17px; }
+    .category strong { font-size:24px;font-weight:600; }
+    .category .question { color:var(--muted);font-size:13px; }
+    .category .statement { font-size:14px; }
+    .human { --category:var(--human);--category-soft:var(--human-soft); }
+    .flow { --category:var(--flow);--category-soft:var(--flow-soft); }
+    .agent { --category:var(--agent);--category-soft:var(--agent-soft); }
+    .tool { --category:var(--tool);--category-soft:var(--tool-soft); }
+    .category-detail { margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px; }
+    .detail-top { display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-bottom:20px; }
+    .detail-top span { color:var(--muted);font-size:13px; }
+    .roles { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px; }
+    .roles p { color:var(--muted);font-size:13px;margin-top:7px; }
+    .boundary { padding-top:17px;border-top:1px solid var(--line);margin-top:23px;font-size:13px;color:var(--muted); }
+    .boundary strong { color:var(--ink);font-weight:600; }
+    .connection { display:flex;align-items:center;gap:13px;flex-wrap:wrap;font-size:13px;margin-top:20px;color:var(--muted); }
+    .connection b { color:var(--ink);font-weight:500; }
+    .connection .arrow { color:var(--accent); }
+    .scenario { display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;padding:16px 20px;background:var(--soft);border-radius:10px; }
+    .scenario span { font-size:12px;color:var(--muted); }
+    .scenario strong { font-size:14px;font-weight:500; }
+    .steps { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px; }
+    .step { background:transparent;border:1px solid var(--line);padding:13px 10px;text-align:left;border-radius:10px;display:grid;gap:4px; }
+    .step span { font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums; }
+    .step strong { font-size:14px;font-weight:500; }
+    .step[aria-pressed=true] { background:var(--accent);border-color:var(--accent);color:#fff; }
+    .step[aria-pressed=true] span { color:#d9eee1; }
+    .stage-panel { margin-top:16px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--panel); }
+    .stage-heading { padding:24px 26px 20px;display:flex;gap:14px;justify-content:space-between;align-items:start; }
+    .stage-heading h3 { font-size:22px; }
+    .stage-heading p { color:var(--muted);font-size:14px;margin-top:7px; }
+    .stage-counter { white-space:nowrap;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums; }
+    .lanes { padding:0 26px; }
+    .lane { display:grid;grid-template-columns:100px 155px minmax(0,1fr);gap:20px;align-items:start;padding:16px 0;border-top:1px solid var(--line); }
+    .lane-label { font-size:12px;font-weight:600;color:var(--category); }
+    .lane-who { font-weight:500;font-size:14px; }
+    .lane-action { font-size:14px;color:var(--muted); }
+    .gate { padding:19px 26px;background:var(--accent-soft);display:grid;grid-template-columns:100px minmax(0,1fr);gap:20px; }
+    .gate strong { font-size:12px;color:var(--accent); }
+    .gate p { font-size:14px; }
+    .exception { padding:14px 26px;color:var(--muted);font-size:13px; }
+    .exception b { color:var(--ink);font-weight:500; }
+    .assets { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:40px; }
+    .asset { padding:19px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:150px 1fr;gap:18px; }
+    .asset strong { font-size:14px;font-weight:500; }
+    .asset .asset-type { display:block;font-size:11px;color:var(--accent);margin-top:4px; }
+    .asset p { font-size:13px;color:var(--muted); }
+    .asset small { display:block;font-size:12px;margin-top:5px;color:var(--muted); }
+    .implementation-note { color:var(--muted);font-size:12px;margin-top:15px; }
+    .start { display:grid;grid-template-columns:1.1fr 1fr;gap:40px;padding:28px 30px;background:var(--soft);border-radius:16px; }
+    .start h2 { font-size:24px; }
+    .start p { margin-top:12px;color:var(--muted);font-size:14px; }
+    .start-list { display:grid;gap:13px;align-content:center; }
+    .start-list div { display:flex;gap:14px;font-size:14px; }
+    .start-list span { color:var(--accent);font-variant-numeric:tabular-nums; }
+    footer { margin-top:34px;display:flex;justify-content:space-between;gap:20px;font-size:12px;color:var(--muted); }
+    @media(hover:hover) { .category:hover,.step:not([aria-pressed=true]):hover { border-color:var(--accent); } }
+    @media(prefers-color-scheme:dark) {
+      :root { --bg:#161c19;--ink:#e6ece7;--muted:#a0ada5;--line:#354239;--panel:#1c241f;--soft:#212d25;--accent:#9dd4ae;--accent-soft:#223e2c;--human:#edb27b;--human-soft:#342b20;--flow:#94bbd7;--flow-soft:#22303b;--agent:#c6afe5;--agent-soft:#30283e;--tool:#9ecbb2;--tool-soft:#23372b; }
+      .step[aria-pressed=true] { color:#172b20; }
+      .step[aria-pressed=true] span { color:#304d3a; }
+    }
+    @media(max-width:900px) {
+      main { padding:32px 24px 40px; }
+      .hero { grid-template-columns:1fr;gap:22px; }
+      .northstar { display:none; }
+      .four { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .category { padding:20px;gap:8px; }
+      .asset { grid-template-columns:1fr;gap:8px; }
+      .lane { grid-template-columns:75px 130px minmax(0,1fr);gap:12px; }
+      .start { gap:24px; }
+    }
+    @media(max-width:600px) {
+      main { padding:28px 18px 32px; }
+      .section { margin-top:38px; }
+      .section-heading { display:block; }
+      .section-heading p { margin-top:8px; }
+      .category { padding:16px 13px; }
+      .category strong { font-size:21px; }
+      .category .statement { font-size:13px; }
+      .category-detail { padding:20px; }
+      .detail-top { display:block; }
+      .detail-top span { display:block;margin-top:6px; }
+      .roles { grid-template-columns:1fr;gap:19px; }
+      .scenario { display:block; }
+      .scenario strong { display:block;margin-top:4px; }
+      .steps { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .stage-heading { padding:20px; }
+      .lanes { padding:0 20px; }
+      .lane { grid-template-columns:65px minmax(0,1fr);gap:4px 12px; }
+      .lane-action { grid-column:2; }
+      .gate { padding:18px 20px;grid-template-columns:1fr;gap:5px; }
+      .exception { padding:14px 20px; }
+      .assets { grid-template-columns:1fr; }
+      .asset { grid-template-columns:130px 1fr;gap:14px; }
+      .start { padding:24px 20px;grid-template-columns:1fr; }
+      footer { flex-direction:column;gap:5px; }
+    }
+    @media(prefers-reduced-motion:reduce) { button { transition:none!important; } button:active { transform:none; } }
+  </style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">MARCHINGON / OPERATING MODEL</p>
+      <h1>四类分工，一条交付链。</h1>
+      <p class="lead">人定方向，流程定规则，Agent 推进任务，工具完成操作。<br>让每一次交接都有负责人、有产物、有完成依据。</p>
+    </div>
+    <aside class="northstar">
+      <span class="small-label">我们的北极星</span>
+      <p>让懂业务的人，<br>完成真实、可信的交付。</p>
+      <small>目标协作基线 · 能力分步接入</small>
+    </aside>
+  </header>
+
+  <section class="section" aria-labelledby="roles-heading">
+    <div class="section-heading">
+      <div><span class="number">01 / 先定边界</span><h2 id="roles-heading">谁负责什么</h2></div>
+      <p>选择一类，查看职责与边界</p>
+    </div>
+    <div class="four" role="group" aria-label="选择职责类别">
+      <button class="category human" data-category="human" type="button" aria-pressed="true" aria-controls="category-detail">
+        <span class="category-top"><span class="tag">HUMAN</span><span class="pick" aria-hidden="true">↗</span></span>
+        <strong>人</strong><span class="question">为什么做，谁对结果负责？</span>
+        <span class="statement">定义目标、作出取舍、验收结果。</span>
+      </button>
+      <button class="category flow" data-category="flow" type="button" aria-pressed="false" aria-controls="category-detail">
+        <span class="category-top"><span class="tag">WORKFLOW</span><span class="pick" aria-hidden="true">↗</span></span>
+        <strong>流程</strong><span class="question">先做什么，何时可以继续？</span>
+        <span class="statement">规定顺序、交接、门槛与异常路径。</span>
+      </button>
+      <button class="category agent" data-category="agent" type="button" aria-pressed="false" aria-controls="category-detail">
+        <span class="category-top"><span class="tag">AGENT</span><span class="pick" aria-hidden="true">↗</span></span>
+        <strong>Agent</strong><span class="question">如何理解问题并推进工作？</span>
+        <span class="statement">推理、规划、实现与调查，调用工具。</span>
+      </button>
+      <button class="category tool" data-category="tool" type="button" aria-pressed="false" aria-controls="category-detail">
+        <span class="category-top"><span class="tag">TOOL &amp; SERVICE</span><span class="pick" aria-hidden="true">↗</span></span>
+        <strong>工具</strong><span class="question">实际操作在哪里发生？</span>
+        <span class="statement">执行操作、检查权限、保存状态与观测。</span>
+      </button>
+    </div>
+    <div id="category-detail" class="category-detail" aria-live="polite">
+      <div class="detail-top"><h3 data-role-title>人：承担责任与关键判断</h3><span data-role-sub>角色可以兼任，权限按现行规则划分</span></div>
+      <div class="roles" data-role-items></div>
+      <p class="boundary" data-role-boundary></p>
+    </div>
+    <div class="connection" role="group" aria-label="协作关系">
+      <b>人提出目标</b><span class="arrow" aria-hidden="true">→</span>
+      <b>流程约束交接</b><span class="arrow" aria-hidden="true">→</span>
+      <b>Agent 选择行动</b><span class="arrow" aria-hidden="true">→</span>
+      <b>工具返回证据</b><span class="arrow" aria-hidden="true">→</span>
+      <b>人验收结果</b>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="flow-heading">
+    <div class="section-heading">
+      <div><span class="number">02 / 放进真实工作</span><h2 id="flow-heading">一个需求，怎样运转</h2></div>
+      <p>点击阶段，查看四方分工与通过条件</p>
+    </div>
+    <div class="scenario"><span>贯穿示例 · 非实际开发任务</span><strong>给管理后台的列表，增加一个筛选条件。</strong></div>
+    <div class="steps" role="group" aria-label="选择交付阶段">
+      <button class="step" data-stage="0" aria-pressed="true" aria-controls="stage-panel"><span>01</span><strong>目标与验收</strong></button>
+      <button class="step" data-stage="1" aria-pressed="false" aria-controls="stage-panel"><span>02</span><strong>上下文与方案</strong></button>
+      <button class="step" data-stage="2" aria-pressed="false" aria-controls="stage-panel"><span>03</span><strong>实现与预览</strong></button>
+      <button class="step" data-stage="3" aria-pressed="false" aria-controls="stage-panel"><span>04</span><strong>独立验证</strong></button>
+      <button class="step" data-stage="4" aria-pressed="false" aria-controls="stage-panel"><span>05</span><strong>受控发布</strong></button>
+      <button class="step" data-stage="5" aria-pressed="false" aria-controls="stage-panel"><span>06</span><strong>核验与反馈</strong></button>
+    </div>
+    <div id="stage-panel" class="stage-panel" aria-live="polite">
+      <div class="stage-heading"><div><h3 data-stage-title></h3><p data-stage-description></p></div><span class="stage-counter" data-stage-counter></span></div>
+      <div class="lanes">
+        <div class="lane human"><span class="lane-label">人 · 判断</span><span class="lane-who" data-who="human"></span><span class="lane-action" data-action="human"></span></div>
+        <div class="lane flow"><span class="lane-label">流程 · 约束</span><span class="lane-who" data-who="flow"></span><span class="lane-action" data-action="flow"></span></div>
+        <div class="lane agent"><span class="lane-label">Agent · 推进</span><span class="lane-who" data-who="agent"></span><span class="lane-action" data-action="agent"></span></div>
+        <div class="lane tool"><span class="lane-label">工具 · 操作</span><span class="lane-who" data-who="tool"></span><span class="lane-action" data-action="tool"></span></div>
+      </div>
+      <div class="gate"><strong>进入下一步的依据</strong><p data-stage-gate></p></div>
+      <p class="exception"><b>未通过时：</b><span data-stage-exception></span></p>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="assets-heading">
+    <div class="section-heading"><div><span class="number">03 / 对齐现有资产</span><h2 id="assets-heading">名字容易混，职责要分清</h2></div></div>
+    <div class="assets">
+      <div class="asset"><div><strong>workspace / knowledge</strong><span class="asset-type">上下文资产</span></div><div><p>仓库、领域知识、规范与历史决定。检索和装配这些资料的能力属于工具。</p><small>资料不完整 · 先补单场景知识包</small></div></div>
+      <div class="asset"><div><strong>Skill</strong><span class="asset-type">可复用工作方法</span></div><div><p>告诉 Agent 怎样完成一类工作。Skill 不是执行者，也不授予权限；附带脚本属于工具。</p><small>已有基础 · 逐项绑定能力与评测</small></div></div>
+      <div class="asset"><div><strong>codetree</strong><span class="asset-type">代码管理工具</span></div><div><p>管理分支、worktree 与代码状态。运行依赖、预览、资源和执行权限须另行验证。</p><small>已有工具 · 任务绑定与适配待实现</small></div></div>
+      <div class="asset"><div><strong>Conduit</strong><span class="asset-type">交付模块概念</span></div><div><p>设想把上线文档、操作上下文与证据连起来；先通过真实样板验证，再判断如何产品化。</p><small>概念阶段 · 不作为首版现成底座</small></div></div>
+      <div class="asset"><div><strong>任务服务</strong><span class="asset-type">持久运行服务</span></div><div><p>保存状态、检查权限、接收事件、恢复运行。主 Agent 提出计划，服务按规则决定是否能执行。</p><small>目标能力 · 不等于主 Agent</small></div></div>
+      <div class="asset"><div><strong>Codex / 其他 Agent</strong><span class="asset-type">执行宿主</span></div><div><p>承载主 Agent、验证等工作角色。角色可以切换；不需要给每个岗位复制一个常驻 Agent。</p><small>可复用 · 统一任务适配待完成</small></div></div>
+    </div>
+    <p class="implementation-note">本页表示目标分工。当前知识不完整、codetree 只管理代码、Conduit 为概念；先验证人工辅助样板，再建最薄工作台。人工发布明确留证，不伪装自动化。</p>
+  </section>
+
+  <section class="section start" aria-labelledby="start-heading">
+    <div><span class="number">04 / 最小可运行组合</span><h2 id="start-heading">一个负责人，<br>一条能接续的交付链。</h2><p>先用一个主 Agent 推进任务，配置独立验证角色。检索、设计与排障按任务启用；专业人员在需要判断的节点参与。</p></div>
+    <div class="start-list">
+      <div><span>01</span><div>Builder 始终对目标与结果负责。</div></div>
+      <div><span>02</span><div>主 Agent 保持上下文，组织实现与返修。</div></div>
+      <div><span>03</span><div>独立验证绑定具体版本，发布按权限执行。</div></div>
+      <div><span>04</span><div>关闭会话或换人后，沿任务状态继续。</div></div>
+    </div>
+  </section>
+  <footer><span>MarchingOn · 协作基线 v0.2</span><span>观察成效：有效交付人数 · 质量 · 周期 · 人工介入 · 成本</span></footer>
+</main>
+<script>
+(() => {
+  const roles = {
+    human: {
+      title:"人：承担责任与关键判断",sub:"角色可以兼任，权限按现行规则划分",
+      items:[
+        ["Builder / 结果负责人","提出目标、业务取舍和验收；可以来自产品、运营、设计或研发。"],
+        ["专业与发布负责人","按需判断领域、设计和技术问题；由有权限的人批准具体发布动作。"],
+        ["平台 / 能力维护者","维护工具、Skill、权限和质量规则，处理执行基础设施问题。"]
+      ],
+      boundary:"人对结果负责。专业支持在同一任务中发生；审批是否隔离，沿用既有制度。"
+    },
+    flow: {
+      title:"流程：约定如何交接与结束",sub:"由人制定，固化成任务模板与执行规则",
+      items:[
+        ["顺序与依赖","目标 → 方案 → 实现 → 验证 → 发布 → 反馈，可按任务裁剪。"],
+        ["输入与产物","每一步绑定目标、版本、责任人和可审阅成果；交接不只是一句话。"],
+        ["门槛与异常","定义验收、确认、重试、返修、暂停和升级；结果未知时先核实。"]
+      ],
+      boundary:"流程本身不作业务判断。首版由任务记录与人共同遵循规则，经验证的工具和观测提供依据。"
+    },
+    agent: {
+      title:"Agent：在授权范围内推理与推进",sub:"这是工作角色，不是要配置多个常驻岗位",
+      items:[
+        ["主 Agent","理解目标，找上下文，提出计划，组织实现与返修，汇总必要决定。"],
+        ["独立验证角色","基于验收与具体版本执行检查、复现问题，审视实现者的结论。"],
+        ["按需工作角色","检索、设计、代码实现、线上调查可以作为主 Agent 的模式或委派子任务。"]
+      ],
+      boundary:"Agent 通过工具执行动作，不能自行授予权限、替人批准或仅凭自述宣布完成。独立验证也需要可靠证据。"
+    },
+    tool: {
+      title:"工具：执行操作，留下可核验记录",sub:"包含 CLI、API、执行环境与持久服务",
+      items:[
+        ["准备与变更","上下文检索、codetree、代码编辑与 Git 工具，准备环境并产出变更。"],
+        ["检查与交付","经样板验证的 Taskfile、测试、浏览器与真实发布系统；首版由有权限的人发布。"],
+        ["控制与观测","任务服务管理状态和权限；日志、指标、trace 提供运行观测。"]
+      ],
+      boundary:"工具返回的是观测或执行记录，仍需检查对象、版本、时效和完整性。请求受理不等于操作完成。"
+    }
+  };
+  const stages = [
+    {title:"目标与验收",description:"先明确筛选解决什么问题，以及怎样才算完成。",
+      human:["Builder","说明使用者、筛选含义、范围和验收场景；对业务取舍作判断。"],
+      flow:["需求准入","保存意图草稿，补齐目标、非目标、负责人和完成条件。"],
+      agent:["主 Agent","整理目标，查已有资料，只追问影响结果的缺口。"],
+      tool:["工作台 / 任务服务","保存任务、原始资料与验收条件，关联项目。"],
+      gate:"有明确结果负责人；目标与验收场景可观察，范围和必要授权已知。",
+      exception:"保持草稿并标明具体缺口；不让 Agent 自行编造业务口径。"},
+    {title:"上下文与方案",description:"找准要改的模块，把规则和影响说清楚。",
+      human:["Builder / 模块负责人","判断业务歧义和影响范围；仅在触及约定边界时介入专业决定。"],
+      flow:["方案与边界","固定来源版本，列出依赖、禁区、验证方式和待决定事项。"],
+      agent:["主 Agent / 检索角色","定位前后端、接口与规范，比较方案，提出计划。"],
+      tool:["上下文检索 / 仓库查询","读取 workspace、knowledge、AGENTS、DESIGN 与相关源码，返回引用。"],
+      gate:"相关仓库和规则有来源；关键冲突已裁决；方案包含验证路径和执行范围。",
+      exception:"保留已知事实与假设，补证据或请对应 owner 作具体决定。"},
+    {title:"实现与预览",description:"在隔离环境中实现，让用户尽早看到可试用成果。",
+      human:["Builder / 设计负责人","试用预览，反馈交互和业务效果；必要时核对设计规范。"],
+      flow:["实现与反馈","按计划准备环境、修改、运行检查；范围变化回到方案。"],
+      agent:["主 Agent / 实现角色","实现前后端，调用工具检查，根据反馈修改。"],
+      tool:["codetree / 编辑 / Taskfile","codetree 只准备代码副本；编辑、构建、运行与预览使用另行验证的工具并记录版本。"],
+      gate:"变更可定位到版本；基础检查通过；Builder 能试用对应成果。",
+      exception:"保留环境和现场，修复问题；同一工作目录避免并发写入。"},
+    {title:"独立验证",description:"以约定验收检查成果，不能只相信实现者的总结。",
+      human:["Builder / 专业审查者","验收业务场景，按现行规则进行领域、设计或代码审查。"],
+      flow:["质量门槛","验证绑定提交；变更后重跑相关检查，失败明确返回实现。"],
+      agent:["独立验证角色","运行关键流程，审查变更，复现失败并给出证据。"],
+      tool:["测试 / 浏览器 / CI","执行自动化检查、真实页面流程与差异检查，保存结果。"],
+      gate:"具体版本满足验收与质量门槛；结果可复现；所需审查完成。",
+      exception:"回到实现与返修；旧提交的通过结果不自动覆盖新提交。"},
+    {title:"受控发布",description:"把已验证变更交给现有发布体系，具体动作按权限放行。",
+      human:["发布责任人","审阅对象、版本、验证和恢复办法，按现行权限批准并执行，核对真实结果。"],
+      flow:["交付与动作确认","固定修订和输入，检查依赖、绑定、白名单及必要确认。"],
+      agent:["主 Agent / 交付角色","准备发布清单与说明，跟踪待办与证据；首版不代人执行或确认发布。"],
+      tool:["真实发布系统 / 任务记录","有权限的人通过当前实际系统发布，记录版本、操作者、时间与外部结果依据。"],
+      gate:"每个动作权限满足；外部执行结果与目标、制品、版本一致，具备核验依据。",
+      exception:"超时或回执丢失先回读；未知结果不盲目重发，也不把整版修订当作全部获批。"},
+    {title:"核验与反馈",description:"确认线上真的生效，并留下可维护、可接续的依据。",
+      human:["Builder / 模块负责人","完成业务验收，判断是否解决目标；异常按现行职责升级处理。"],
+      flow:["结果闭环","技术核验与业务验收分别记录；完成后保留追溯和后续入口。"],
+      agent:["主 Agent / 调查角色","汇总结果、关联线上观测；提出缺陷修复和知识更新建议。"],
+      tool:["真实系统观测 / 任务记录","使用已验证的状态与日志入口，关联外部依据、具体版本、人工核验与原任务。"],
+      gate:"线上状态已核实、业务验收成立、结果被采用；维护责任和资料明确。",
+      exception:"保留失败或待观察状态；需要修复则接续原任务，回滚仍按授权执行。"}
+  ];
+  function selectCategory(key) {
+    const role=roles[key];
+    document.querySelectorAll("[data-category]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.category===key)));
+    document.querySelector("[data-role-title]").textContent=role.title;
+    document.querySelector("[data-role-sub]").textContent=role.sub;
+    const items=document.querySelector("[data-role-items]");
+    items.replaceChildren(...role.items.map(([title,description])=>{
+      const item=document.createElement("div");
+      const h=document.createElement("h3");h.textContent=title;
+      const p=document.createElement("p");p.textContent=description;
+      item.append(h,p);return item;
+    }));
+    document.querySelector("[data-role-boundary]").textContent=role.boundary;
+  }
+  function selectStage(index) {
+    const stage=stages[index];
+    document.querySelectorAll("[data-stage]").forEach(button=>button.setAttribute("aria-pressed",String(Number(button.dataset.stage)===index)));
+    document.querySelector("[data-stage-title]").textContent=stage.title;
+    document.querySelector("[data-stage-description]").textContent=stage.description;
+    document.querySelector("[data-stage-counter]").textContent=`${String(index+1).padStart(2,"0")} / 06`;
+    for (const key of ["human","flow","agent","tool"]) {
+      document.querySelector(`[data-who="${key}"]`).textContent=stage[key][0];
+      document.querySelector(`[data-action="${key}"]`).textContent=stage[key][1];
+    }
+    document.querySelector("[data-stage-gate]").textContent=stage.gate;
+    document.querySelector("[data-stage-exception]").textContent=stage.exception;
+  }
+  document.querySelectorAll("[data-category]").forEach(button=>button.addEventListener("click",()=>selectCategory(button.dataset.category)));
+  document.querySelectorAll("[data-stage]").forEach(button=>button.addEventListener("click",()=>selectStage(Number(button.dataset.stage))));
+  selectCategory("human");selectStage(0);
+  let lastHeight=0;
+  const resize=()=>{const height=Math.ceil(document.body.getBoundingClientRect().height);if(height!==lastHeight){lastHeight=height;parent.postMessage({type:"marchingon-content-height",height},"*");}};
+  new ResizeObserver(resize).observe(document.body);
+  window.addEventListener("load",resize);
+})();
+</script>
+</body>
+</html>

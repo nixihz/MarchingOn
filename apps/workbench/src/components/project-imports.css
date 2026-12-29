@@ -1,0 +1,12 @@
+.project-imports { margin: 1.5rem 0; padding-block: 1.25rem; border-block: 1px solid var(--line, #dce3db); }
+.project-import-form { display: grid; gap: .9rem; margin-block: 1rem; }
+.project-import-form > .button { justify-self: start; }
+.project-import-form input[type='file'] { min-width: 0; width: 100%; font-size: .875rem; }
+.project-import-paths ul, .project-import-list { list-style: none; margin: .5rem 0; padding: 0; }
+.project-import-paths ul { max-height: 15rem; overflow: auto; }
+.project-import-paths li { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; padding-block: .25rem; }
+.project-imports :is(code, h3, p) { overflow-wrap: anywhere; }
+.project-import-list > li { padding-block: .8rem; border-bottom: 1px solid var(--line, #dce3db); }
+.project-import-list .panel-heading { margin-bottom: .4rem; }
+.project-import-list h3 { margin: 0; }
+.project-imports summary { cursor: pointer; }
