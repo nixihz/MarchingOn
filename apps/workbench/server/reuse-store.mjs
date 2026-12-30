@@ -8,16 +8,19 @@ const stamp = () => new Date().toISOString();
 export function createReuseStore(db, canReadTask) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS reuse_templates (
-      id TEXT PRIMARY KEY, template_key TEXT NOT NULL, revision INTEGER NOT NULL,
-      created_at TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(template_key,revision)
+      id VARCHAR(191) PRIMARY KEY, template_key VARCHAR(191) NOT NULL, revision INT NOT NULL,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_reuse_template_rev (template_key, revision)
     );
     CREATE TABLE IF NOT EXISTS reuse_instances (
-      id TEXT PRIMARY KEY, template_id TEXT NOT NULL REFERENCES reuse_templates(id),
-      task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id), request_id TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, template_id VARCHAR(191) NOT NULL,
+      task_id VARCHAR(191) NOT NULL UNIQUE, request_id VARCHAR(191) NOT NULL UNIQUE,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (template_id) REFERENCES reuse_templates(id),
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS reuse_requests (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL
     );
   `);
 

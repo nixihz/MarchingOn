@@ -6,10 +6,13 @@ export const manualReleaseDigest = value => createHash('sha256').update(JSON.str
 export function createManualReleaseStore({ db, mutate, getTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS manual_release_records (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-      request_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('handoff','readback')),
-      fingerprint TEXT NOT NULL, data TEXT NOT NULL,
-      UNIQUE(task_id, request_id)
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL, kind VARCHAR(32) NOT NULL CHECK(kind IN ('handoff','readback')),
+      fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_manual_release_seq (seq_id),
+      UNIQUE KEY uk_manual_release_req (task_id, request_id),
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
   `);
   const byRequest = db.prepare('SELECT fingerprint,data FROM manual_release_records WHERE task_id=? AND request_id=?');
@@ -27,7 +30,7 @@ export function createManualReleaseStore({ db, mutate, getTask }) {
   }
   return {
     list(taskId) {
-      const rows = db.prepare('SELECT data FROM manual_release_records WHERE task_id=? ORDER BY rowid').all(taskId)
+      const rows = db.prepare('SELECT data FROM manual_release_records WHERE task_id=? ORDER BY seq_id').all(taskId)
         .map(row => JSON.parse(row.data));
       return { handoffs: rows.filter(record => record.kind === 'handoff'), readbacks: rows.filter(record => record.kind === 'readback') };
     },

@@ -24,15 +24,21 @@ function event(type, message) { return { id: randomUUID(), type, message, create
 export function createEngineeringStore({ db, rawTask }) {
   const claims = createExecutionClaims({ db });
   db.exec(`
-    CREATE TABLE IF NOT EXISTS engineering_targets (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS engineering_revisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS engineering_operations (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL, owner_pid INTEGER NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+    CREATE TABLE IF NOT EXISTS engineering_targets (id VARCHAR(191) PRIMARY KEY, data LONGTEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS engineering_revisions (
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_engineering_revisions_seq (seq_id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_active_engineering_operation
-      ON engineering_operations((1)) WHERE status IN ('queued','running');
-    CREATE TABLE IF NOT EXISTS engineering_feedback (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS engineering_operations (
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL UNIQUE,
+      status VARCHAR(64) NOT NULL, owner_pid BIGINT NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      active_lock TINYINT GENERATED ALWAYS AS (IF(status IN ('queued','running'), 1, NULL)) VIRTUAL,
+      UNIQUE KEY uk_engineering_operations_seq (seq_id),
+      UNIQUE KEY one_active_engineering_operation (active_lock)
+    );
+    CREATE TABLE IF NOT EXISTS engineering_feedback (id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL);
   `);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -110,8 +116,8 @@ export function createEngineeringStore({ db, rawTask }) {
     list(taskId) {
       rawTask(taskId);
       return {
-        revisions: db.prepare('SELECT data FROM engineering_revisions WHERE task_id=? ORDER BY rowid DESC').all(taskId).map(row => presentRevision(JSON.parse(row.data))),
-        operations: db.prepare('SELECT data FROM engineering_operations WHERE task_id=? ORDER BY rowid DESC').all(taskId).map(row => presentOperation(JSON.parse(row.data))),
+        revisions: db.prepare('SELECT data FROM engineering_revisions WHERE task_id=? ORDER BY seq_id DESC').all(taskId).map(row => presentRevision(JSON.parse(row.data))),
+        operations: db.prepare('SELECT data FROM engineering_operations WHERE task_id=? ORDER BY seq_id DESC').all(taskId).map(row => presentOperation(JSON.parse(row.data))),
         feedback: db.prepare('SELECT data FROM engineering_feedback WHERE task_id=? ORDER BY created_at DESC,id DESC').all(taskId).map(row => presentFeedback(JSON.parse(row.data))),
       };
     },

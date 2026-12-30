@@ -6,16 +6,16 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 export function createMcpTokenStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS mcp_tokens (
-      id TEXT PRIMARY KEY, subject TEXT NOT NULL, name TEXT NOT NULL, token_digest TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, subject VARCHAR(191) NOT NULL, name VARCHAR(255) NOT NULL,
+      token_digest VARCHAR(191) NOT NULL UNIQUE, created_at VARCHAR(64) NOT NULL, expires_at VARCHAR(64) NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS mcp_tokens_by_subject ON mcp_tokens(subject, created_at);
   `);
+  db.ensureIndex('mcp_tokens', 'mcp_tokens_by_subject', 'CREATE INDEX mcp_tokens_by_subject ON mcp_tokens(subject, created_at)');
   const list = db.prepare(`SELECT id, name, created_at AS createdAt, expires_at AS expiresAt
     FROM mcp_tokens WHERE subject = ? ORDER BY created_at DESC, id ASC`);
   const dropExpired = db.prepare('DELETE FROM mcp_tokens WHERE subject = ? AND expires_at <= ?');
-  const insert = db.prepare(`INSERT INTO mcp_tokens (id, subject, name, token_digest, created_at, expires_at)
-    SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mcp_tokens WHERE subject = ?) < 10`);
+  const countBySubject = db.prepare('SELECT COUNT(*) AS total FROM mcp_tokens WHERE subject = ?');
+  const insert = db.prepare('INSERT INTO mcp_tokens (id, subject, name, token_digest, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)');
   const remove = db.prepare('DELETE FROM mcp_tokens WHERE subject = ? AND id = ?');
   const grant = db.prepare('SELECT id, subject FROM mcp_tokens WHERE token_digest = ? AND expires_at > ?');
   const active = db.prepare('SELECT 1 FROM mcp_tokens WHERE id = ? AND subject = ? AND expires_at > ?');
@@ -28,9 +28,18 @@ export function createMcpTokenStore(db) {
       const expiresAt = new Date(now + Number(days) * 86400000).toISOString();
       const id = randomUUID();
       const token = `mo_mcp_${randomBytes(32).toString('base64url')}`;
-      dropExpired.run(subject, createdAt);
-      if (!insert.run(id, subject, name, digest(token), createdAt, expiresAt, subject).changes)
-        throw new AppError(409, 'mcp_token_limit', '最多可保留 10 枚有效 Token，请先撤销不用的 Token。');
+      const ownsTransaction = !db.isTransaction;
+      if (ownsTransaction) db.exec('BEGIN IMMEDIATE');
+      try {
+        dropExpired.run(subject, createdAt);
+        if (countBySubject.get(subject).total >= 10)
+          throw new AppError(409, 'mcp_token_limit', '最多可保留 10 枚有效 Token，请先撤销不用的 Token。');
+        insert.run(id, subject, name, digest(token), createdAt, expiresAt);
+        if (ownsTransaction) db.exec('COMMIT');
+      } catch (error) {
+        if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+        throw error;
+      }
       return { credential: { id, name, createdAt, expiresAt }, token };
     },
     revoke(subject, id) {

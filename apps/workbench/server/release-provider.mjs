@@ -1,8 +1,6 @@
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, chmodSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { openMysqlDatabase, resolveMysqlConfig } from './mysql-db.mjs';
 import { AppError } from './errors.mjs';
 import { createPreview } from './preview.mjs';
 
@@ -154,25 +152,23 @@ export function createReleaseProvider({
   if (typeof journalPath !== 'string' || !journalPath) throw new TypeError('发布提供方必须配置持久执行日志。');
   if (typeof expectedWorkspaceId !== 'string' || !expectedWorkspaceId.trim())
     throw new TypeError('发布提供方必须绑定固定 Conduit 工作区。');
-  if (journalPath !== ':memory:') mkdirSync(dirname(resolve(journalPath)), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(journalPath);
-  if (journalPath !== ':memory:') chmodSync(journalPath, 0o600);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+  const db = openMysqlDatabase({ config: resolveMysqlConfig(journalPath) });
+  db.exec(`
     CREATE TABLE IF NOT EXISTS release_provider_metadata (
-      key TEXT PRIMARY KEY, value TEXT NOT NULL
+      \`key\` VARCHAR(191) PRIMARY KEY, value LONGTEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS release_provider_invocations (
-      external_ref TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL,
-      capability TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL
+      external_ref VARCHAR(191) PRIMARY KEY, idempotency_key VARCHAR(191) NOT NULL UNIQUE, fingerprint VARCHAR(191) NOT NULL,
+      capability VARCHAR(191) NOT NULL, target VARCHAR(191) NOT NULL, status VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL
     );`);
-  const journalWorkspace = db.prepare("SELECT value FROM release_provider_metadata WHERE key='workspace_id'").get();
+  const journalWorkspace = db.prepare("SELECT value FROM release_provider_metadata WHERE `key`='workspace_id'").get();
   if ((journalWorkspace && journalWorkspace.value !== expectedWorkspaceId)
     || (!journalWorkspace && db.prepare('SELECT 1 FROM release_provider_invocations LIMIT 1').get())) {
     db.close();
     throw new TypeError('执行日志的工作区不匹配或无法核实；请保留原日志，不能跨工作区复用。');
   }
   if (!journalWorkspace)
-    db.prepare("INSERT INTO release_provider_metadata(key,value) VALUES ('workspace_id',?)").run(expectedWorkspaceId);
+    db.prepare("INSERT INTO release_provider_metadata(`key`,value) VALUES ('workspace_id',?)").run(expectedWorkspaceId);
   const jobs = new Map(); const instances = new Map(); const targetJobs = new Map();
   let closing = false; let address = null; let closePromise = null;
   const get = reference => {

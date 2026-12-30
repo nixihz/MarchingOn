@@ -11,8 +11,9 @@ function readRecord(taskId, row) {
 export function createQuiverReadbackStore({ db, mutate, getTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS quiver_readback_records (
-      task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id),
-      request_id TEXT NOT NULL, fingerprint TEXT NOT NULL, data TEXT NOT NULL
+      task_id VARCHAR(191) PRIMARY KEY NOT NULL,
+      request_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
   `);
   const byTask = db.prepare('SELECT request_id,fingerprint,data FROM quiver_readback_records WHERE task_id=?');

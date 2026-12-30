@@ -23,28 +23,33 @@ export function feedbackRequest(value) {
 export function createFeedbackStore({ db, createTask, getTask, rawTask, canReadTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS feedback_signals (
-      id TEXT PRIMARY KEY, source_id TEXT NOT NULL, source_event_id TEXT NOT NULL,
-      request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL,
-      UNIQUE(source_id,source_event_id)
+      id VARCHAR(191) PRIMARY KEY, source_id VARCHAR(191) NOT NULL, source_event_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL UNIQUE, fingerprint VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_feedback_signal_source (source_id, source_event_id)
     );
-    CREATE TABLE IF NOT EXISTS feedback_associations (id TEXT PRIMARY KEY, signal_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS feedback_associations (id VARCHAR(191) PRIMARY KEY, signal_id VARCHAR(191) NOT NULL UNIQUE, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback_signal_requests (
-      request_id TEXT PRIMARY KEY, signal_id TEXT NOT NULL, fingerprint TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, signal_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL
     );
     CREATE TABLE IF NOT EXISTS feedback_incidents (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), signal_id TEXT NOT NULL UNIQUE,
-      request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, signal_id VARCHAR(191) NOT NULL UNIQUE,
+      request_id VARCHAR(191) NOT NULL UNIQUE, fingerprint VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS feedback_investigations (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), incident_id TEXT NOT NULL,
-      request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, incident_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL UNIQUE, fingerprint VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS feedback_reverifications (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), incident_id TEXT NOT NULL,
-      request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, incident_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL UNIQUE, fingerprint VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_feedback_reverifications_seq (seq_id),
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
   `);
-  db.exec(`INSERT OR IGNORE INTO feedback_signal_requests(request_id,signal_id,fingerprint)
+  db.exec(`INSERT IGNORE INTO feedback_signal_requests(request_id,signal_id,fingerprint)
     SELECT request_id,id,fingerprint FROM feedback_signals;`);
   function raw(table, id, code, message) {
     const row = db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id);
@@ -52,7 +57,7 @@ export function createFeedbackStore({ db, createTask, getTask, rawTask, canReadT
     return JSON.parse(row.data);
   }
   const rows = table => db.prepare(`SELECT data FROM ${table} ORDER BY created_at DESC,id DESC`).all().map(row => JSON.parse(row.data));
-  const reverificationRows = () => db.prepare('SELECT data FROM feedback_reverifications ORDER BY rowid DESC').all()
+  const reverificationRows = () => db.prepare('SELECT data FROM feedback_reverifications ORDER BY seq_id DESC').all()
     .map(row => JSON.parse(row.data));
   // 外部报告可能仅提供尚未登记的任务线索，仍需保留供后续核对。
   function visibleHint(signal) {
@@ -60,7 +65,7 @@ export function createFeedbackStore({ db, createTask, getTask, rawTask, canReadT
   }
   function presentIncident(incident) {
     const latest = db.prepare(`SELECT data FROM feedback_reverifications
-      WHERE incident_id=? ORDER BY rowid DESC LIMIT 1`).get(incident.id);
+      WHERE incident_id=? ORDER BY seq_id DESC LIMIT 1`).get(incident.id);
     const currentScopeVersion = latest ? JSON.parse(latest.data).scopeVersion : incident.scopeVersion;
     return { ...incident, originScopeVersion: incident.originScopeVersion ?? incident.scopeVersion,
       scopeVersion: currentScopeVersion, stale: currentScopeVersion !== getTask(incident.taskId).scopeVersion };

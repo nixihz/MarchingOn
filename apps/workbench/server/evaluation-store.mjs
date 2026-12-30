@@ -43,17 +43,22 @@ function quotedOutput(result) {
 export function createEvaluationStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS capability_versions (
-      id TEXT PRIMARY KEY, capability_id TEXT NOT NULL, digest TEXT NOT NULL,
-      status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL,
-      UNIQUE(capability_id, digest)
+      id VARCHAR(191) PRIMARY KEY, capability_id VARCHAR(191) NOT NULL, digest VARCHAR(191) NOT NULL,
+      status VARCHAR(64) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      enabled_capability_id VARCHAR(191) GENERATED ALWAYS AS (IF(status = 'enabled', capability_id, NULL)) VIRTUAL,
+      UNIQUE KEY uk_capability_digest (capability_id, digest),
+      UNIQUE KEY one_enabled_capability (enabled_capability_id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_enabled_capability ON capability_versions(capability_id) WHERE status = 'enabled';
     CREATE TABLE IF NOT EXISTS evaluation_runs (
-      id TEXT PRIMARY KEY, capability_version_id TEXT NOT NULL REFERENCES capability_versions(id),
-      request_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, owner_pid INTEGER NOT NULL,
-      created_at TEXT NOT NULL, data TEXT NOT NULL
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, capability_version_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL UNIQUE, status VARCHAR(64) NOT NULL, owner_pid BIGINT NOT NULL,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      active_lock TINYINT GENERATED ALWAYS AS (IF(status IN ('queued', 'running'), 1, NULL)) VIRTUAL,
+      UNIQUE KEY uk_evaluation_runs_seq (seq_id),
+      UNIQUE KEY one_active_evaluation (active_lock),
+      FOREIGN KEY (capability_version_id) REFERENCES capability_versions(id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_active_evaluation ON evaluation_runs((1)) WHERE status IN ('queued', 'running');
   `);
   function transaction(action) {
     db.exec('BEGIN IMMEDIATE');
@@ -86,8 +91,8 @@ export function createEvaluationStore(db) {
     listRuns(versionId) {
       if (versionId) rawVersion(versionId);
       return (versionId
-        ? db.prepare('SELECT data FROM evaluation_runs WHERE capability_version_id = ? ORDER BY rowid DESC').all(versionId)
-        : db.prepare('SELECT data FROM evaluation_runs ORDER BY rowid DESC').all()).map(row => visibleRun(JSON.parse(row.data)));
+        ? db.prepare('SELECT data FROM evaluation_runs WHERE capability_version_id = ? ORDER BY seq_id DESC').all(versionId)
+        : db.prepare('SELECT data FROM evaluation_runs ORDER BY seq_id DESC').all()).map(row => visibleRun(JSON.parse(row.data)));
     },
     getRun(id) { return visibleRun(rawRun(id)); },
     ownsRun(id, pid = process.pid) { return rawRun(id).ownerPid === pid; },
@@ -249,7 +254,7 @@ export function createEvaluationStore(db) {
         if (action === 'enable') {
           if (value.executionMode !== 'analysis-only') throw new AppError(409, 'capability_manual_only', '手工方法目录不能作为已评测的自动能力启用。');
           const run = rawRun(evaluationId);
-          const latest = db.prepare('SELECT id FROM evaluation_runs WHERE capability_version_id = ? ORDER BY rowid DESC LIMIT 1').get(id);
+          const latest = db.prepare('SELECT id FROM evaluation_runs WHERE capability_version_id = ? ORDER BY seq_id DESC LIMIT 1').get(id);
           if (run.capabilityVersionId !== id || run.profile.profileDigest !== value.profile.profileDigest || run.verdict !== 'passed' || run.status !== 'succeeded')
             throw new AppError(409, 'evaluation_not_passed', '能力启用需要该精确版本全部案例的有效通过评测。');
           if (latest?.id !== run.id) throw new AppError(409, 'evaluation_superseded', '已存在更新评测，旧通过结果不能覆盖新评测的失败或未知状态。');

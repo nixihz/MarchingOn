@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.mjs';
+import { isDuplicateError } from './mysql-db.mjs';
 
 const ownerInstanceId = randomUUID();
 const ownerStartedAt = new Date().toISOString();
@@ -11,10 +12,11 @@ const alive = pid => {
 export function createExecutionClaims({ db } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS execution_claims (
-      id TEXT PRIMARY KEY, resource_key TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, resource_key VARCHAR(191) NOT NULL, state VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      active_resource_key VARCHAR(191) GENERATED ALWAYS AS (IF(state IN ('held','unknown'), resource_key, NULL)) VIRTUAL,
+      UNIQUE KEY execution_global_claim (active_resource_key)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS execution_global_claim
-      ON execution_claims(resource_key) WHERE state IN ('held','unknown');
   `);
   const rows = () => db.prepare('SELECT data FROM execution_claims ORDER BY created_at DESC,id DESC').all().map(row => JSON.parse(row.data));
   const get = id => {
@@ -39,7 +41,7 @@ export function createExecutionClaims({ db } = {}) {
     acquire({ taskId, planId = null, operationId = null, attemptId = null, kind = 'cross-project' }) {
       if (rows().some(item => item.state !== 'released'))
         throw new AppError(409, 'execution_claim_blocked', '已有工程执行占用；未知原执行未核清前不能启动冲突动作。');
-      if (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='engineering_operations'").get()
+      if (db.tableExists('engineering_operations')
         && db.prepare("SELECT id FROM engineering_operations WHERE status IN ('queued','running') LIMIT 1").get())
         throw new AppError(409, 'execution_claim_blocked', '已有原工程操作进行中，不能绕过旧执行记录。');
       const item = {
@@ -52,7 +54,7 @@ export function createExecutionClaims({ db } = {}) {
         db.prepare('INSERT INTO execution_claims(id,resource_key,state,created_at,data) VALUES (?,?,?,?,?)')
           .run(item.id, item.resourceKey, item.state, item.createdAt, JSON.stringify(item));
       } catch (error) {
-        if (String(error.message).includes('UNIQUE')) throw new AppError(409, 'execution_claim_blocked', '已有工程执行占用，未发出第二个动作。');
+        if (isDuplicateError(error)) throw new AppError(409, 'execution_claim_blocked', '已有工程执行占用，未发出第二个动作。');
         throw error;
       }
       return item;

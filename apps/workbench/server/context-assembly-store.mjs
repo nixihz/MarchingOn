@@ -8,11 +8,13 @@ export const contextQueryDigest = task => assemblyDigest(contextQuery(task));
 export function createContextAssemblyStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS context_assemblies (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-      bundle_id TEXT UNIQUE REFERENCES bundles(id), created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL,
+      bundle_id VARCHAR(191) UNIQUE, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id),
+      FOREIGN KEY (bundle_id) REFERENCES bundles(id)
     );
     CREATE TABLE IF NOT EXISTS context_assembly_requests (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL
     );
   `);
   function atomic(change) {

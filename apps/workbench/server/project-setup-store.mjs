@@ -10,15 +10,16 @@ export const setupState = setup => ({ activeRevisionId: setup?.activeRevisionId 
 export function createProjectSetupStore(db, { projectChecks, getTask, adoptBinding, activity = () => [] } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_setups (
-      id TEXT PRIMARY KEY, status TEXT NOT NULL, active_revision_id TEXT, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, status VARCHAR(64) NOT NULL, active_revision_id VARCHAR(191), data LONGTEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS project_setup_revisions (
-      id TEXT PRIMARY KEY, setup_id TEXT NOT NULL REFERENCES project_setups(id),
-      number INTEGER NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL,
-      UNIQUE(setup_id, number)
+      id VARCHAR(191) PRIMARY KEY, setup_id VARCHAR(191) NOT NULL,
+      number INT NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_setup_rev_number (setup_id, number),
+      FOREIGN KEY (setup_id) REFERENCES project_setups(id)
     );
     CREATE TABLE IF NOT EXISTS project_setup_requests (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL
     );
   `);
   function atomic(change) {
@@ -150,7 +151,7 @@ export function createProjectSetupStore(db, { projectChecks, getTask, adoptBindi
         const revision = { ...values, id: randomUUID(), setupId: id, number: (records.revisions(id)[0]?.number ?? 0) + 1, createdAt };
         const setup = { id, stateVersion: (current?.stateVersion ?? 0) + 1, status: 'active', activeRevisionId: revision.id, updatedAt: createdAt, disabledReason: null };
         db.prepare(`INSERT INTO project_setups(id,status,active_revision_id,data) VALUES(?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET status=excluded.status,active_revision_id=excluded.active_revision_id,data=excluded.data`)
+          ON DUPLICATE KEY UPDATE status=VALUES(status),active_revision_id=VALUES(active_revision_id),data=VALUES(data)`)
           .run(id, setup.status, revision.id, JSON.stringify(setup));
         db.prepare('INSERT INTO project_setup_revisions(id,setup_id,number,created_at,data) VALUES(?,?,?,?,?)')
           .run(revision.id, id, revision.number, createdAt, JSON.stringify(revision));

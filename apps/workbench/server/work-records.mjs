@@ -29,12 +29,13 @@ function checkBasis(store, basis) {
 
 export function createWorkRecords({ db, store, mutate }) {
   db.exec(`CREATE TABLE IF NOT EXISTS work_receipts (
-    actor TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-    task_id TEXT NOT NULL REFERENCES tasks(id), record_id TEXT NOT NULL,
-    PRIMARY KEY (actor, request_id)
+    actor VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL,
+    task_id VARCHAR(191) NOT NULL, record_id VARCHAR(191) NOT NULL,
+    PRIMARY KEY (actor, request_id),
+    FOREIGN KEY (task_id) REFERENCES tasks(id)
   )`);
   const find = db.prepare('SELECT * FROM work_receipts WHERE actor = ? AND request_id = ?');
-  const save = db.prepare('INSERT INTO work_receipts VALUES (?, ?, ?, ?, ?)');
+  const save = db.prepare('INSERT INTO work_receipts (actor, request_id, fingerprint, task_id, record_id) VALUES (?, ?, ?, ?, ?)');
 
   async function record(payload, setupManager, sources) {
     const input = validate(payload, store.project);

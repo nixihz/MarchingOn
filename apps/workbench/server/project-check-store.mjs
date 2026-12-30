@@ -4,14 +4,17 @@ export const checkDigest = value => createHash('sha256').update(JSON.stringify(v
 const bytesDigest = value => createHash('sha256').update(value).digest('hex');
 export function createProjectCheckStore(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS project_check_records (
-    id TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, source_key TEXT UNIQUE, data TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS project_check_owner ON project_check_records(kind,owner);
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, kind VARCHAR(64) NOT NULL, owner VARCHAR(191) NOT NULL, source_key VARCHAR(191) UNIQUE, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_project_check_records_seq (seq_id)
+    );
     CREATE TABLE IF NOT EXISTS project_check_requests (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL);
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS project_check_file_anchors (
-      id TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
+      id VARCHAR(191) PRIMARY KEY, sha256 VARCHAR(191) NOT NULL);
     CREATE TABLE IF NOT EXISTS project_check_recoveries (
-      id TEXT PRIMARY KEY, previous_sha256 TEXT NOT NULL, next_sha256 TEXT NOT NULL, data TEXT NOT NULL);`);
+      id VARCHAR(191) PRIMARY KEY, previous_sha256 VARCHAR(191) NOT NULL, next_sha256 VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL);`);
+  db.ensureIndex('project_check_records', 'project_check_owner', 'CREATE INDEX project_check_owner ON project_check_records(kind, owner)');
   function atomic(change) {
     const owned = !db.isTransaction;
     if (owned) db.exec('BEGIN IMMEDIATE');
@@ -26,13 +29,13 @@ export function createProjectCheckStore(db) {
       return JSON.parse(row.data);
     },
     list(kind, owner) {
-      return (owner === undefined ? db.prepare('SELECT data FROM project_check_records WHERE kind=? ORDER BY rowid').all(kind)
-        : db.prepare('SELECT data FROM project_check_records WHERE kind=? AND owner=? ORDER BY rowid').all(kind, owner)).map(row => JSON.parse(row.data));
+      return (owner === undefined ? db.prepare('SELECT data FROM project_check_records WHERE kind=? ORDER BY seq_id').all(kind)
+        : db.prepare('SELECT data FROM project_check_records WHERE kind=? AND owner=? ORDER BY seq_id').all(kind, owner)).map(row => JSON.parse(row.data));
     },
     source(key) { const row = db.prepare('SELECT data FROM project_check_records WHERE source_key=?').get(key); return row ? JSON.parse(row.data) : null; },
     create(kind, owner, data, sourceKey = null) {
       const value = { ...data, id: data.id ?? randomUUID() };
-      db.prepare('INSERT INTO project_check_records VALUES(?,?,?,?,?)').run(value.id, kind, owner, sourceKey, JSON.stringify(value));
+      db.prepare('INSERT INTO project_check_records (id, kind, owner, source_key, data) VALUES(?,?,?,?,?)').run(value.id, kind, owner, sourceKey, JSON.stringify(value));
       return value;
     },
     update(id, change) {
@@ -46,7 +49,7 @@ export function createProjectCheckStore(db) {
       return JSON.parse(row.data);
     },
     remember(requestId, fingerprint, data) {
-      db.prepare('INSERT INTO project_check_requests VALUES(?,?,?)').run(requestId, fingerprint, JSON.stringify({ requestId, ...data }));
+      db.prepare('INSERT INTO project_check_requests (request_id, fingerprint, data) VALUES(?,?,?)').run(requestId, fingerprint, JSON.stringify({ requestId, ...data }));
     },
     createProof({ candidateId, requestId, fingerprint, data, assertReady }) {
       return atomic(() => {
@@ -72,7 +75,7 @@ export function createProjectCheckStore(db) {
       return atomic(() => {
         const old = db.prepare('SELECT sha256 FROM project_check_file_anchors WHERE id=?').get(id);
         if (old && old.sha256 !== sha256) throw new AppError(409, 'verification_report_changed', '报告与数据库登记的原始摘要不一致。');
-        if (!old) db.prepare('INSERT INTO project_check_file_anchors VALUES(?,?)').run(id, sha256);
+        if (!old) db.prepare('INSERT INTO project_check_file_anchors (id, sha256) VALUES(?,?)').run(id, sha256);
       });
     },
     recovery(id) {
@@ -95,7 +98,7 @@ export function createProjectCheckStore(db) {
         const anchor = db.prepare('SELECT sha256 FROM project_check_file_anchors WHERE id=?').get(id);
         if (!anchor || anchor.sha256 !== previousSha256)
           throw new AppError(409, 'verification_report_changed', '报告恢复前摘要已变化。');
-        db.prepare('INSERT INTO project_check_recoveries VALUES(?,?,?,?)').run(id, previousSha256, nextSha256, data);
+        db.prepare('INSERT INTO project_check_recoveries (id, previous_sha256, next_sha256, data) VALUES(?,?,?,?)').run(id, previousSha256, nextSha256, data);
         return { previousSha256, nextSha256, data };
       });
     },

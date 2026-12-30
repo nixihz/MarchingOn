@@ -6,9 +6,12 @@ export const deliveryOutcomeDigest = value => createHash('sha256').update(JSON.s
 export function createDeliveryOutcomeStore({ db, mutate, getTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS delivery_outcomes (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-      request_id TEXT NOT NULL, fingerprint TEXT NOT NULL, data TEXT NOT NULL,
-      UNIQUE(task_id, request_id)
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL,
+      UNIQUE KEY uk_delivery_outcomes_seq (seq_id),
+      UNIQUE KEY uk_delivery_outcomes_req (task_id, request_id),
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
   `);
   const byRequest = db.prepare('SELECT fingerprint,data FROM delivery_outcomes WHERE task_id=? AND request_id=?');
@@ -23,7 +26,7 @@ export function createDeliveryOutcomeStore({ db, mutate, getTask }) {
     list(taskId) {
       getTask(taskId);
       return {
-        outcomes: db.prepare('SELECT data FROM delivery_outcomes WHERE task_id=? ORDER BY rowid')
+        outcomes: db.prepare('SELECT data FROM delivery_outcomes WHERE task_id=? ORDER BY seq_id')
           .all(taskId).map(row => JSON.parse(row.data)),
       };
     },

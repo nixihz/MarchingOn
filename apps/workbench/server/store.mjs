@@ -5,10 +5,9 @@ import { taskStatuses } from '../contracts/work-records.ts';
 import { createWorkspaceDirectory } from './workspace-directory-store.mjs';
 import { createWorkRecords } from './work-records.mjs';
 import { createMonoStore } from './mono-store.mjs';
-import { DatabaseSync } from 'node:sqlite';
+import { openMysqlDatabase, resolveMysqlConfig } from './mysql-db.mjs';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, chmodSync, existsSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { AppError, badRequest } from './errors.mjs';
 import { createEngineeringStore } from './engineering-store.mjs';
 import { createReleaseStore } from './release-store.mjs';
@@ -69,24 +68,28 @@ function presentTask(task) {
 }
 
 export function openStore(options) {
-  const { dbPath } = options;
-  if (dbPath && dbPath !== ':memory:' && existsSync(`${dbPath}.workspaces`) && (!existsSync(dbPath) || !statSync(dbPath).size))
-    throw new Error('已有项目库目录但实例主库缺失或为空，请先恢复同一时间点的完整备份。');
   return openProjectStore(options, null);
 }
 
 // 每个业务库只有一个项目。只有实例目录可以打开子库，子库没有隐含的代码目录。
-function openProjectStore({ dbPath, projectRoot, projectName = 'MarchingOn', accessConfig = null }, managed) {
-  if (!dbPath || (!managed && !projectRoot)) throw new Error('dbPath 和 projectRoot 必须由服务配置指定。');
-  if (dbPath !== ':memory:') mkdirSync(dirname(resolve(dbPath)), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(dbPath);
-  const schemaVersion = db.prepare('PRAGMA user_version').get().user_version;
+function openProjectStore({ dbPath, mysqlConfig = null, projectRoot, projectName = 'MarchingOn', accessConfig = null }, managed) {
+  if (!managed && !projectRoot) throw new Error('projectRoot 必须由服务配置指定。');
+  const config = resolveMysqlConfig(mysqlConfig ?? dbPath);
+  const targetDatabase = managed?.database ?? config.database;
+  const db = openMysqlDatabase({
+    config,
+    database: targetDatabase,
+    createDatabase: !managed || Boolean(managed.create),
+    exclusiveCreate: Boolean(managed?.create),
+    mustExist: Boolean(managed && !managed.create),
+  });
+  const schemaVersion = db.getSchemaVersion();
   if (schemaVersion > 12) {
     db.close();
     throw new Error('数据库版本高于当前应用，请使用对应版本的软件。');
   }
   const rootPath = managed ? '' : resolve(projectRoot);
-  const rows = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='projects'").get()
+  const rows = db.tableExists('projects')
     ? db.prepare('SELECT id, name, root_path AS rootPath FROM projects').all() : [];
   let [storedProject] = rows;
   if (rows.length > 1 || (schemaVersion >= 10 && !storedProject) || (managed && !managed.create && (!storedProject || schemaVersion !== 10 ||
@@ -98,48 +101,62 @@ function openProjectStore({ dbPath, projectRoot, projectName = 'MarchingOn', acc
     db.close();
     throw new Error('此数据库已绑定其他项目目录；请使用对应配置或独立数据库。');
   }
-  if (dbPath !== ':memory:') chmodSync(dbPath, 0o600);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
   db.exec(`
-    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS projects (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE
+      id VARCHAR(191) PRIMARY KEY, name VARCHAR(255) NOT NULL, root_path VARCHAR(512) NOT NULL UNIQUE
     );
     CREATE TABLE IF NOT EXISTS tasks (
-      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-      version INTEGER NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, project_id VARCHAR(191) NOT NULL,
+      version INT NOT NULL, updated_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      task_number BIGINT GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(data, '$.taskNumber')) AS UNSIGNED)) STORED,
+      UNIQUE KEY uk_tasks_seq (seq_id),
+      UNIQUE KEY task_number (task_number),
+      FOREIGN KEY (project_id) REFERENCES projects(id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS task_number ON tasks(json_extract(data, '$.taskNumber'));
-    WITH missing AS MATERIALIZED (
-      SELECT id, (SELECT COALESCE(MAX(json_extract(data, '$.taskNumber')), 99) FROM tasks)
-        + ROW_NUMBER() OVER (ORDER BY json_extract(data, '$.createdAt'), rowid) AS number
-      FROM tasks WHERE json_extract(data, '$.taskNumber') IS NULL
-    )
-    UPDATE tasks SET data = json_set(data, '$.taskNumber', missing.number)
-      FROM missing WHERE tasks.id = missing.id;
     CREATE TABLE IF NOT EXISTS task_creation_requests (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id)
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, task_id VARCHAR(191) NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS bundles (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-      created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS runs (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-      request_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
-      owner_pid INTEGER NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL,
+      request_id VARCHAR(191) NOT NULL UNIQUE, status VARCHAR(64) NOT NULL,
+      owner_pid BIGINT NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      active_lock TINYINT GENERATED ALWAYS AS (IF(status IN ('queued', 'running'), 1, NULL)) VIRTUAL,
+      UNIQUE KEY one_active_run (active_lock),
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs((1))
-      WHERE status IN ('queued', 'running');
-    COMMIT;
   `);
+  const missingTasks = db.prepare(`SELECT id, data FROM tasks WHERE task_number IS NULL
+    ORDER BY JSON_UNQUOTE(JSON_EXTRACT(data, '$.createdAt')), seq_id`).all();
+  if (missingTasks.length) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      let nextNumber = db.prepare('SELECT COALESCE(MAX(task_number), 99) AS maxNum FROM tasks').get().maxNum;
+      for (const row of missingTasks) {
+        nextNumber += 1;
+        const parsed = JSON.parse(row.data);
+        parsed.taskNumber = nextNumber;
+        db.prepare('UPDATE tasks SET data = ? WHERE id = ?').run(JSON.stringify(parsed), row.id);
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   if (!storedProject) {
     storedProject = { id: managed?.id ?? randomUUID(), name: managed?.name ?? projectName, rootPath };
     db.prepare('INSERT INTO projects(id, name, root_path) VALUES (?, ?, ?)').run(storedProject.id, storedProject.name, rootPath);
   }
   const project = { ...storedProject, ...(managed ? { managed: true } : {}) };
 
-  const nextLocalNumber = () => db.prepare("SELECT COALESCE(MAX(json_extract(data, '$.taskNumber')), 99) + 1 AS number FROM tasks").get().number;
+  const nextLocalNumber = () => db.prepare('SELECT COALESCE(MAX(task_number), 99) + 1 AS number FROM tasks').get().number;
   const links = () => managed?.taskLinks ?? store.workspaces?.teams.taskLinks;
   const belongs = id => links()?.belongs(project.id, id) ?? true;
   function present(task) {
@@ -266,38 +283,40 @@ function openProjectStore({ dbPath, projectRoot, projectName = 'MarchingOn', acc
 
   const store = {
     project,
+    ping() { return db.ping(); },
     close() { store.workspaces?.close(); db.close(); },
     movableDraft(id, version) {
       const task = rawTask(id);
       expectedVersion({ version });
       if (task.version !== version) throw new AppError(409, 'version_conflict', '任务已更新，请刷新后再移动。');
       // 关联记录与工程配置只属于原项目，移动普通草稿时不能遗留关联或转授读取权限。
-      const tables = db.prepare(`SELECT name FROM sqlite_schema AS t WHERE type='table'
-        AND name NOT IN ('task_creation_requests','team_task_numbers')
-        AND EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE name='task_id')`).all();
+      const tables = db.prepare(`SELECT table_name AS name FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND column_name = 'task_id'
+        AND table_name NOT IN ('task_creation_requests', 'team_task_numbers')`).all();
       if (task.visibility !== 'private' || task.createdBy !== currentActor() || task.status !== 'draft' ||
         task.projectBinding || task.workOnly || task.events.some(e => !['task.created','task.updated','task.moved'].includes(e.type)) ||
         store.mono.listBranches().some(branch => branch.taskId === id) ||
-        tables.some(({ name }) => db.prepare(`SELECT 1 FROM "${name.replaceAll('"', '""')}" WHERE task_id=? LIMIT 1`).get(id)))
+        tables.some(({ name }) => db.prepare(`SELECT 1 FROM \`${name.replaceAll('`', '``')}\` WHERE task_id=? LIMIT 1`).get(id)))
         throw new AppError(409, 'task_not_movable', '只能移动本人尚未关联项目资料、工作记录或执行记录的个人草稿。');
       return task;
     },
     stageDraft(task) {
-      const prior = db.prepare("SELECT json_extract(data,'$.taskNumber') AS number FROM tasks WHERE id=?").get(task.id);
+      const prior = db.prepare('SELECT task_number AS number FROM tasks WHERE id=?').get(task.id);
       const number = prior?.number ?? nextLocalNumber();
       const moved = { ...task, projectId: project.id, taskNumber: number, version: task.version + 1, updatedAt: now(),
         events: [...task.events, { ...event('task.moved', '在工作区内调整所属项目。'), from: task.projectId, to: project.id }] };
-      db.prepare(`INSERT INTO tasks VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-        version=excluded.version, updated_at=excluded.updated_at, data=excluded.data`)
+      db.prepare(`INSERT INTO tasks (id, project_id, version, updated_at, data) VALUES (?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE version=VALUES(version), updated_at=VALUES(updated_at), data=VALUES(data)`)
         .run(task.id, project.id, moved.version, moved.updatedAt, JSON.stringify(moved));
     },
     taskIdentities() {
-      return db.prepare("SELECT id FROM tasks ORDER BY json_extract(data,'$.taskNumber')").all();
+      return db.prepare('SELECT id FROM tasks ORDER BY task_number').all();
     },
     canReadTask(id, { allowUnknown = false } = {}) {
-      const row = db.prepare(`SELECT json_extract(data,'$.visibility') AS visibility,
-        json_extract(data,'$.createdBy') AS createdBy, json_extract(data,'$.deletedAt') AS deletedAt FROM tasks WHERE id = ?`).get(id);
-      return row ? belongs(id) && visible(row) : allowUnknown;
+      const row = db.prepare('SELECT data FROM tasks WHERE id = ?').get(id);
+      if (!row) return allowUnknown;
+      const parsed = JSON.parse(row.data);
+      return belongs(id) && visible({ visibility: parsed.visibility, createdBy: parsed.createdBy, deletedAt: parsed.deletedAt });
     },
     listTasks() {
       return db.prepare('SELECT data FROM tasks ORDER BY updated_at DESC, id DESC').all().map(row => JSON.parse(row.data)).filter(task => visible(task) && belongs(task.id)).map(present);
@@ -697,9 +716,9 @@ function openProjectStore({ dbPath, projectRoot, projectName = 'MarchingOn', acc
       throw new Error('原项目已纳入工作区，不能再叠加外部用户组授权。');
     store.access = createProjectAccessStore(db, project.id, schemaVersion, accessConfig);
     if (managed) {
-      if (managed.create) db.exec('PRAGMA user_version = 10');
+      if (managed.create) db.setSchemaVersion(10);
     } else {
-      store.workspaces = createWorkspaceDirectory({ db, dbPath, store, accessConfig, schemaVersion, openProjectStore });
+      store.workspaces = createWorkspaceDirectory({ db, store, accessConfig, schemaVersion, openProjectStore });
     }
   }
   catch (error) { db.close(); throw error; }

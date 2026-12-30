@@ -7,32 +7,50 @@ const denied = () => new AppError(403, 'project_forbidden', '当前身份没有�
 const eventFields = `project_id AS projectId, version, request_id AS requestId, group_id AS groupId,
   previous_role AS previousRole, role, actor, created_at AS at`;
 
-function migrate(db) {
+function ensureTables(db) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS project_roles (code TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS project_permissions (code TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS project_roles (code VARCHAR(64) PRIMARY KEY, name VARCHAR(255) NOT NULL);
+    CREATE TABLE IF NOT EXISTS project_permissions (code VARCHAR(64) PRIMARY KEY, name VARCHAR(255) NOT NULL);
     CREATE TABLE IF NOT EXISTS role_permissions (
-      role TEXT NOT NULL REFERENCES project_roles(code), permission TEXT NOT NULL REFERENCES project_permissions(code),
-      PRIMARY KEY(role, permission)
-    ) STRICT;
+      role VARCHAR(64) NOT NULL, permission VARCHAR(64) NOT NULL,
+      PRIMARY KEY(role, permission),
+      FOREIGN KEY (role) REFERENCES project_roles(code),
+      FOREIGN KEY (permission) REFERENCES project_permissions(code)
+    );
     CREATE TABLE IF NOT EXISTS project_group_links (
-      project_id TEXT NOT NULL REFERENCES projects(id), group_id TEXT NOT NULL,
-      role TEXT NOT NULL REFERENCES project_roles(code), PRIMARY KEY(project_id, group_id)
-    ) STRICT;
+      project_id VARCHAR(191) NOT NULL, group_id VARCHAR(191) NOT NULL,
+      role VARCHAR(64) NOT NULL, PRIMARY KEY(project_id, group_id),
+      FOREIGN KEY (project_id) REFERENCES projects(id),
+      FOREIGN KEY (role) REFERENCES project_roles(code)
+    );
     CREATE TABLE IF NOT EXISTS project_access_audit (
-      project_id TEXT NOT NULL REFERENCES projects(id), version INTEGER NOT NULL, request_id TEXT NOT NULL,
-      issuer TEXT NOT NULL, actor TEXT NOT NULL, group_id TEXT NOT NULL, previous_role TEXT REFERENCES project_roles(code),
-      role TEXT REFERENCES project_roles(code), created_at TEXT NOT NULL,
-      PRIMARY KEY(project_id, version), UNIQUE(project_id, request_id), CHECK(previous_role IS NOT role)
-    ) STRICT;
-    CREATE TRIGGER IF NOT EXISTS access_audit_no_update BEFORE UPDATE ON project_access_audit
-      BEGIN SELECT RAISE(ABORT, 'append_only'); END;
-    CREATE TRIGGER IF NOT EXISTS access_audit_no_delete BEFORE DELETE ON project_access_audit
-      BEGIN SELECT RAISE(ABORT, 'append_only'); END;
+      project_id VARCHAR(191) NOT NULL, version INT NOT NULL, request_id VARCHAR(191) NOT NULL,
+      issuer VARCHAR(255) NOT NULL, actor VARCHAR(255) NOT NULL, group_id VARCHAR(191) NOT NULL,
+      previous_role VARCHAR(64), role VARCHAR(64), created_at VARCHAR(64) NOT NULL,
+      PRIMARY KEY(project_id, version),
+      UNIQUE KEY uk_access_audit_request (project_id, request_id),
+      CHECK(NOT (previous_role <=> role)),
+      FOREIGN KEY (project_id) REFERENCES projects(id),
+      FOREIGN KEY (previous_role) REFERENCES project_roles(code),
+      FOREIGN KEY (role) REFERENCES project_roles(code)
+    );
   `);
-  const addRole = db.prepare('INSERT OR IGNORE INTO project_roles VALUES (?, ?)');
-  const addPermission = db.prepare('INSERT OR IGNORE INTO project_permissions VALUES (?, ?)');
-  const grant = db.prepare('INSERT OR IGNORE INTO role_permissions VALUES (?, ?)');
+  for (const [name, event] of [['access_audit_no_update', 'UPDATE'], ['access_audit_no_delete', 'DELETE']]) {
+    if (db.triggerExists(name)) continue;
+    try {
+      db.exec(`CREATE TRIGGER ${name} BEFORE ${event} ON project_access_audit
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append_only'`);
+    } catch (error) {
+      // 开启 binlog 的 MySQL 实例禁止非 SUPER 账号建触发器时，保留应用层只追加约束并继续启动。
+      if (error?.code !== 'ER_BINLOG_CREATE_ROUTINE_NEED_SUPER' && error?.errno !== 1419) throw error;
+    }
+  }
+}
+
+function seedRolesAndPermissions(db) {
+  const addRole = db.prepare('INSERT IGNORE INTO project_roles (code, name) VALUES (?, ?)');
+  const addPermission = db.prepare('INSERT IGNORE INTO project_permissions (code, name) VALUES (?, ?)');
+  const grant = db.prepare('INSERT IGNORE INTO role_permissions (role, permission) VALUES (?, ?)');
   for (const code of operations) addPermission.run(code, permissionNames[code]);
   for (const role of roles) {
     addRole.run(role, roleNames[role]);
@@ -58,10 +76,12 @@ export function createProjectAccessStore(db, projectId, schemaVersion, config) {
   const latest = () => db.prepare('SELECT version, issuer FROM project_access_audit WHERE project_id = ? ORDER BY version DESC LIMIT 1').get(projectId);
   function save(version, requestId, actor, groupId, previousRole, role) {
     if (role === null) db.prepare('DELETE FROM project_group_links WHERE project_id=? AND group_id=?').run(projectId, groupId);
-    else db.prepare(`INSERT INTO project_group_links VALUES (?, ?, ?)
-      ON CONFLICT(project_id, group_id) DO UPDATE SET role=excluded.role`).run(projectId, groupId, role);
+    else db.prepare(`INSERT INTO project_group_links (project_id, group_id, role) VALUES (?, ?, ?)
+      ON DUPLICATE KEY UPDATE role=VALUES(role)`).run(projectId, groupId, role);
     const at = new Date().toISOString();
-    db.prepare('INSERT INTO project_access_audit VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    db.prepare(`INSERT INTO project_access_audit
+      (project_id, version, request_id, issuer, actor, group_id, previous_role, role, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(projectId, version, requestId, config.issuer, actor, groupId, previousRole, role, at);
     return { projectId, version, requestId, actor, groupId, previousRole, role, at };
   }
@@ -69,8 +89,9 @@ export function createProjectAccessStore(db, projectId, schemaVersion, config) {
     return links().some(link => link.role === 'Owner' && directory.has(link.groupId) &&
       (!config.localGroupIds || config.localGroupIds.includes(link.groupId)));
   }
+  if (schemaVersion < 9) ensureTables(db);
   atomic(db, () => {
-    if (schemaVersion < 9) migrate(db);
+    if (schemaVersion < 9) seedRolesAndPermissions(db);
     // 权限目录由当前版本定义，拒绝用漂移的授权矩阵解释已有组关联。
     const policy = db.prepare('SELECT role, permission FROM role_permissions').all();
     if (policy.length !== roles.flatMap(role => rolePermissions[role]).length ||
@@ -88,14 +109,16 @@ export function createProjectAccessStore(db, projectId, schemaVersion, config) {
       save(1, 'bootstrap', 'system', config.bootstrapOwner, null, 'Owner');
       if (!hasOwner()) throw new Error('本机操作者必须属于初始负责人组。');
     }
-    if (schemaVersion < 9) db.exec('PRAGMA user_version = 9');
+    if (schemaVersion < 9) db.setSchemaVersion(9);
   });
 
-  const permissions = db.prepare(`SELECT DISTINCT p.permission FROM project_group_links l
-    JOIN role_permissions p ON p.role=l.role WHERE l.project_id=? AND l.group_id IN (SELECT value FROM json_each(?))
-    ORDER BY p.permission`);
   const granted = groupIds => {
-    const values = new Set(permissions.all(projectId, JSON.stringify(groupIds)).map(row => row.permission));
+    if (!groupIds.length) return [];
+    const placeholders = groupIds.map(() => '?').join(', ');
+    const rows = db.prepare(`SELECT DISTINCT p.permission FROM project_group_links l
+      JOIN role_permissions p ON p.role=l.role WHERE l.project_id=? AND l.group_id IN (${placeholders})
+      ORDER BY p.permission`).all(projectId, ...groupIds);
+    const values = new Set(rows.map(row => row.permission));
     return operations.filter(operation => values.has(operation));
   };
   function check(groupIds, permission) {

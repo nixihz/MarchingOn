@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 import { AppError } from './errors.mjs';
+import { childDatabaseName, dropMysqlDatabase } from './mysql-db.mjs';
 import { currentActor } from './task-access.mjs';
 import { createTeamStore } from './team-store.mjs';
 import { importLimits, projectImportId } from '../contracts/project-imports.ts';
@@ -11,51 +10,58 @@ const conflict = message => new AppError(409, 'workspace_conflict', message);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function migrate(db, project) {
-  db.exec(`BEGIN IMMEDIATE;
+  db.exec(`
     CREATE TABLE IF NOT EXISTS workspace_catalog (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT UNIQUE NOT NULL,
-      mode TEXT NOT NULL CHECK(mode IN ('original','private','groups')),
-      issuer TEXT, creator TEXT, created_at TEXT NOT NULL
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, name VARCHAR(255) NOT NULL, name_key VARCHAR(255) UNIQUE NOT NULL,
+      mode VARCHAR(32) NOT NULL CHECK(mode IN ('original','private','groups')),
+      issuer VARCHAR(255), creator VARCHAR(255), created_at VARCHAR(64) NOT NULL,
+      UNIQUE KEY uk_workspace_catalog_seq (seq_id)
+    );
     CREATE TABLE IF NOT EXISTS workspace_import_links (
-      target_id TEXT NOT NULL REFERENCES workspace_catalog(id), source_id TEXT NOT NULL REFERENCES workspace_catalog(id),
-      import_id TEXT NOT NULL, digest TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
-      PRIMARY KEY(target_id, import_id), CHECK(target_id <> source_id)
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      target_id VARCHAR(191) NOT NULL, source_id VARCHAR(191) NOT NULL,
+      import_id VARCHAR(191) NOT NULL, digest VARCHAR(191) NOT NULL, actor VARCHAR(255) NOT NULL, created_at VARCHAR(64) NOT NULL,
+      PRIMARY KEY(target_id, import_id),
+      UNIQUE KEY uk_workspace_import_links_seq (seq_id),
+      CHECK(target_id <> source_id),
+      FOREIGN KEY (target_id) REFERENCES workspace_catalog(id),
+      FOREIGN KEY (source_id) REFERENCES workspace_catalog(id)
+    );
     CREATE TABLE IF NOT EXISTS workspace_requests (
-      actor TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-      project_id TEXT NOT NULL REFERENCES workspace_catalog(id), created_at TEXT NOT NULL,
-      PRIMARY KEY(actor, request_id)
-    ) STRICT;`);
-  db.prepare(`INSERT OR IGNORE INTO workspace_catalog VALUES (?, ?, ?, 'original', NULL, NULL, ?)`)
-    .run(project.id, project.name, nameKey(project.name), new Date().toISOString());
-  db.exec('PRAGMA user_version = 10; COMMIT');
+      actor VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL,
+      project_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL,
+      PRIMARY KEY(actor, request_id),
+      FOREIGN KEY (project_id) REFERENCES workspace_catalog(id)
+    );
+  `);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(`INSERT IGNORE INTO workspace_catalog (id, name, name_key, mode, issuer, creator, created_at)
+      VALUES (?, ?, ?, 'original', NULL, NULL, ?)`)
+      .run(project.id, project.name, nameKey(project.name), new Date().toISOString());
+    db.setSchemaVersion(10);
+    db.exec('COMMIT');
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 // 原库只增加实例目录和回执。业务表、旧 ID、原始文件、授权审计均留在所属库。
-export function createWorkspaceDirectory({ db, dbPath, store, accessConfig, schemaVersion, openProjectStore }) {
+export function createWorkspaceDirectory({ db, store, accessConfig, schemaVersion, openProjectStore }) {
   if (schemaVersion < 10) migrate(db, store.project);
   const teams = createTeamStore(db);
-  const rows = db.prepare('SELECT id, name, mode, issuer, creator FROM workspace_catalog ORDER BY rowid');
-  const links = db.prepare('SELECT source_id AS sourceId, import_id AS id, digest FROM workspace_import_links WHERE target_id=? ORDER BY rowid');
+  const rows = db.prepare('SELECT id, name, mode, issuer, creator FROM workspace_catalog ORDER BY seq_id');
+  const links = db.prepare('SELECT source_id AS sourceId, import_id AS id, digest FROM workspace_import_links WHERE target_id=? ORDER BY seq_id');
   const children = new Map();
-  const memory = dbPath === ':memory:';
-  const directory = memory ? null : resolve(`${dbPath}.workspaces`);
 
   function open(row, create = false, bootstrapOwner) {
     if (!uuid.test(row.id) || row.id === store.project.id || (row.mode === 'groups' && row.issuer !== accessConfig?.issuer))
       throw new Error('项目目录标识或权限来源不匹配。');
-    let file = ':memory:';
-    if (!memory) {
-      // 路径只取自服务端生成的标识。不能把丢失的业务库重新初始化为空项目。
-      if (create) mkdirSync(directory, { mode: 0o700, recursive: true });
-      if (!lstatSync(directory).isDirectory()) throw new Error('项目库目录无效。');
-      file = join(directory, `${row.id}.sqlite`);
-      if (create) writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
-      if (!lstatSync(file).isFile()) throw new Error('项目库文件无效。');
-    }
+    const database = childDatabaseName(db.database, row.id);
     const config = row.mode === 'groups' ? { ...accessConfig, bootstrapOwner } : null;
-    return openProjectStore({ dbPath: file, accessConfig: config }, { id: row.id, name: row.name, create, taskLinks: teams.taskLinks });
+    return openProjectStore({ mysqlConfig: db.config, accessConfig: config }, { id: row.id, name: row.name, create, database, taskLinks: teams.taskLinks });
   }
 
   function list() {
@@ -81,7 +87,7 @@ export function createWorkspaceDirectory({ db, dbPath, store, accessConfig, sche
     const existing = links.all(targetId);
     if (existing.some(item => item.id === input.importId)) throw conflict('已关联该版本的只读资料。');
     if (existing.length >= importLimits.activeProjects) throw conflict('该项目的关联资料已达到上限。');
-    db.prepare('INSERT INTO workspace_import_links VALUES (?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO workspace_import_links (target_id, source_id, import_id, digest, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(targetId, sourceId, input.importId, input.importDigest, actor, at);
   }
 
@@ -93,10 +99,14 @@ export function createWorkspaceDirectory({ db, dbPath, store, accessConfig, sche
     if (catalog.length >= 64) throw conflict('此实例的项目数已达到上限。');
     const child = open({ id, name, mode, issuer }, true, ownerGroupId);
     try {
-      db.prepare('INSERT INTO workspace_catalog VALUES (?, ?, ?, ?, ?, ?, ?)')
+      db.prepare('INSERT INTO workspace_catalog (id, name, name_key, mode, issuer, creator, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, name, key, mode, issuer, currentActor(), new Date().toISOString());
       return child;
-    } catch (error) { child.close(); throw error; }
+    } catch (error) {
+      child.close();
+      try { dropMysqlDatabase(db.config, childDatabaseName(db.database, id)); } catch { /* 清理失败时保留原异常。 */ }
+      throw error;
+    }
   }
 
   // 工作区归属、初始负责人和目录行在同一事务提交，提交前不缓存子库。
@@ -115,7 +125,6 @@ export function createWorkspaceDirectory({ db, dbPath, store, accessConfig, sche
   }
 
   // 子库和初始内容先持久化，最后在同一目录事务发布项目、资料引用和回执。
-  // 进程中断时未登记文件不可被枚举，也不通过扫描文件系统自动接入。
   function save({ issuer, sourceId, input, getSnapshot, initialize }) {
     const actor = currentActor();
     const at = new Date().toISOString();
@@ -137,13 +146,17 @@ export function createWorkspaceDirectory({ db, dbPath, store, accessConfig, sche
         initialize(child, snapshot);
       }
       if (input.importId) link(id, sourceId, input, actor, at);
-      db.prepare('INSERT INTO workspace_requests VALUES (?, ?, ?, ?, ?)').run(actor, input.requestId, fingerprint, id, at);
+      db.prepare('INSERT INTO workspace_requests (actor, request_id, fingerprint, project_id, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(actor, input.requestId, fingerprint, id, at);
       db.exec('COMMIT');
       if (child) children.set(id, child);
       return { id, reused: false };
     } catch (error) {
       if (db.isTransaction) db.exec('ROLLBACK');
-      child?.close();
+      if (child) {
+        child.close();
+        try { dropMysqlDatabase(db.config, childDatabaseName(db.database, child.project.id)); } catch { /* 清理失败时保留原异常。 */ }
+      }
       throw error;
     }
   }

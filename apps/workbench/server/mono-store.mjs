@@ -1,15 +1,17 @@
 import { AppError } from './errors.mjs';
 
 export function createMonoStore(db) {
-  db.exec('CREATE TABLE IF NOT EXISTS mono_publications (revision INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  db.exec('CREATE TABLE IF NOT EXISTS mono_publications (revision INT PRIMARY KEY, data LONGTEXT NOT NULL)');
   db.exec(`CREATE TABLE IF NOT EXISTS mono_branches (
-    id TEXT PRIMARY KEY, version INTEGER NOT NULL, metadata TEXT NOT NULL, delta TEXT NOT NULL
+    seq_id BIGINT NOT NULL AUTO_INCREMENT,
+    id VARCHAR(191) PRIMARY KEY, version INT NOT NULL, metadata LONGTEXT NOT NULL, delta LONGTEXT NOT NULL,
+    UNIQUE KEY uk_mono_branches_seq (seq_id)
   )`);
   const latest = db.prepare('SELECT data FROM mono_publications ORDER BY revision DESC LIMIT 1');
   const at = db.prepare('SELECT data FROM mono_publications WHERE revision = ?');
   return {
     listBranches() {
-      return db.prepare('SELECT metadata FROM mono_branches ORDER BY rowid DESC').all().map(row => JSON.parse(row.metadata));
+      return db.prepare('SELECT metadata FROM mono_branches ORDER BY seq_id DESC').all().map(row => JSON.parse(row.metadata));
     },
     branch(id) {
       const row = db.prepare('SELECT metadata, delta FROM mono_branches WHERE id = ?').get(id);
@@ -39,7 +41,10 @@ export function createMonoStore(db) {
       }
     },
     history() {
-      return db.prepare("SELECT revision, json_extract(data,'$.publishedAt') AS publishedAt, json_extract(data,'$.change') AS label FROM mono_publications ORDER BY revision DESC").all();
+      return db.prepare(`SELECT revision,
+        JSON_UNQUOTE(JSON_EXTRACT(data,'$.publishedAt')) AS publishedAt,
+        JSON_UNQUOTE(JSON_EXTRACT(data,'$.change')) AS label
+        FROM mono_publications ORDER BY revision DESC`).all();
     },
     read(version) {
       const row = version === undefined ? latest.get() : at.get(version);
@@ -47,7 +52,7 @@ export function createMonoStore(db) {
     },
     append(publication) {
       const { revision } = publication;
-      const inserted = db.prepare('INSERT OR IGNORE INTO mono_publications VALUES (?, ?)').run(revision, JSON.stringify(publication));
+      const inserted = db.prepare('INSERT IGNORE INTO mono_publications (revision, data) VALUES (?, ?)').run(revision, JSON.stringify(publication));
       if (!inserted.changes) throw new AppError(409, 'mono_changed', '发布版本已变化，请核对当前内容。');
       return publication;
     },

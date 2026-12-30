@@ -15,15 +15,15 @@ export function createExecutionStore({ db, taskFor }) {
   const claims = createExecutionClaims({ db });
   db.exec(`
     CREATE TABLE IF NOT EXISTS execution_plans (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
-      fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL UNIQUE,
+      fingerprint VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS execution_attempts (
-      id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, task_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
-      fingerprint TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, plan_id VARCHAR(191) NOT NULL, task_id VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL UNIQUE,
+      fingerprint VARCHAR(191) NOT NULL, status VARCHAR(64) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS execution_controls (
-      request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, fingerprint VARCHAR(191) NOT NULL, data LONGTEXT NOT NULL
     );
   `);
   const planFor = (taskId, planId) => {

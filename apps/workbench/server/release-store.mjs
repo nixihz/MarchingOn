@@ -16,17 +16,21 @@ export function releaseText(value, field, max = 2000) {
 export function createReleaseStore({ db, rawTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS release_manifests (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS release_links (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), request_id TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL UNIQUE,
+      created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS release_preflights (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
     CREATE TABLE IF NOT EXISTS release_observations (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), created_at TEXT NOT NULL, data TEXT NOT NULL
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, created_at VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id)
     );
   `);
   const presentTask = task => ({
@@ -156,7 +160,7 @@ export function createReleaseStore({ db, rawTask }) {
     },
     hasConfirmationRequest(taskId, linkId) {
       this.getLink(taskId, linkId);
-      return Boolean(db.prepare("SELECT id FROM release_observations WHERE task_id=? AND json_extract(data,'$.linkId')=? AND json_extract(data,'$.confirmationRequested')=1 LIMIT 1").get(taskId, linkId));
+      return Boolean(db.prepare("SELECT id FROM release_observations WHERE task_id=? AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.linkId'))=? AND JSON_EXTRACT(data,'$.confirmationRequested')=true LIMIT 1").get(taskId, linkId));
     },
     recordConfirmationRequest(taskId, version, linkId) {
       this.getLink(taskId, linkId);

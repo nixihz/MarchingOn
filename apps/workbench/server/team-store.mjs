@@ -21,46 +21,62 @@ function atomic(db, run, readOnly = false) {
 }
 
 function initialize(db) {
-  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const version = db.getSchemaVersion();
   if (version >= 11) {
-    const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => row.name));
     for (const name of ['teams', 'team_principals', 'team_memberships', 'team_projects', 'team_grants', 'team_requests']) {
-      if (!tables.has(name)) throw new Error('工作区目录表不完整，请恢复原始备份。');
+      if (!db.tableExists(name)) throw new Error('工作区目录表不完整，请恢复原始备份。');
     }
     return;
   }
   // 用工作区内的独立标识关联成员和组，不让平台账号与组 ID 共享授权键。
   db.exec(`
     CREATE TABLE IF NOT EXISTS teams (
-      id TEXT PRIMARY KEY, issuer TEXT NOT NULL, creator TEXT NOT NULL, name TEXT NOT NULL,
-      name_key TEXT NOT NULL, version INTEGER NOT NULL, UNIQUE(issuer, creator, name_key)
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, issuer VARCHAR(191) NOT NULL, creator VARCHAR(191) NOT NULL, name VARCHAR(255) NOT NULL,
+      name_key VARCHAR(191) NOT NULL, version INT NOT NULL,
+      UNIQUE KEY uk_teams_seq (seq_id),
+      UNIQUE KEY uk_teams_name (issuer, creator, name_key)
+    );
     CREATE TABLE IF NOT EXISTS team_principals (
-      team_id TEXT NOT NULL REFERENCES teams(id), id TEXT NOT NULL, subject TEXT, name TEXT NOT NULL,
-      group_key TEXT, PRIMARY KEY(team_id,id), UNIQUE(team_id,subject), UNIQUE(team_id,group_key),
-      CHECK ((subject IS NULL) <> (group_key IS NULL))
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      team_id VARCHAR(191) NOT NULL, id VARCHAR(191) NOT NULL, subject VARCHAR(191), name VARCHAR(255) NOT NULL,
+      group_key VARCHAR(191), PRIMARY KEY(team_id, id),
+      UNIQUE KEY uk_team_principals_seq (seq_id),
+      UNIQUE KEY uk_team_principals_subject (team_id, subject),
+      UNIQUE KEY uk_team_principals_group (team_id, group_key),
+      CHECK ((subject IS NULL) <> (group_key IS NULL)),
+      FOREIGN KEY (team_id) REFERENCES teams(id)
+    );
     CREATE TABLE IF NOT EXISTS team_memberships (
-      team_id TEXT NOT NULL, group_id TEXT NOT NULL, member_id TEXT NOT NULL,
-      PRIMARY KEY(team_id,group_id,member_id),
-      FOREIGN KEY(team_id,group_id) REFERENCES team_principals(team_id,id) ON DELETE CASCADE,
-      FOREIGN KEY(team_id,member_id) REFERENCES team_principals(team_id,id) ON DELETE CASCADE
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      team_id VARCHAR(191) NOT NULL, group_id VARCHAR(191) NOT NULL, member_id VARCHAR(191) NOT NULL,
+      PRIMARY KEY(team_id, group_id, member_id),
+      UNIQUE KEY uk_team_memberships_seq (seq_id),
+      FOREIGN KEY(team_id, group_id) REFERENCES team_principals(team_id, id) ON DELETE CASCADE,
+      FOREIGN KEY(team_id, member_id) REFERENCES team_principals(team_id, id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS team_projects (
-      team_id TEXT NOT NULL REFERENCES teams(id), project_id TEXT NOT NULL UNIQUE REFERENCES workspace_catalog(id),
-      PRIMARY KEY(team_id,project_id)
-    ) STRICT;
+      team_id VARCHAR(191) NOT NULL, project_id VARCHAR(191) NOT NULL UNIQUE,
+      PRIMARY KEY(team_id, project_id),
+      FOREIGN KEY (team_id) REFERENCES teams(id),
+      FOREIGN KEY (project_id) REFERENCES workspace_catalog(id)
+    );
     CREATE TABLE IF NOT EXISTS team_grants (
-      team_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL,
-      role TEXT NOT NULL REFERENCES project_roles(code), PRIMARY KEY(team_id,project_id,principal_id),
-      FOREIGN KEY(team_id,project_id) REFERENCES team_projects(team_id,project_id),
-      FOREIGN KEY(team_id,principal_id) REFERENCES team_principals(team_id,id) ON DELETE CASCADE
-    ) STRICT;
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      team_id VARCHAR(191) NOT NULL, project_id VARCHAR(191) NOT NULL, principal_id VARCHAR(191) NOT NULL,
+      role VARCHAR(64) NOT NULL, PRIMARY KEY(team_id, project_id, principal_id),
+      UNIQUE KEY uk_team_grants_seq (seq_id),
+      FOREIGN KEY (role) REFERENCES project_roles(code),
+      FOREIGN KEY(team_id, project_id) REFERENCES team_projects(team_id, project_id),
+      FOREIGN KEY(team_id, principal_id) REFERENCES team_principals(team_id, id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS team_requests (
-      issuer TEXT NOT NULL, subject TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-      team_id TEXT NOT NULL REFERENCES teams(id), version INTEGER NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL,
-      PRIMARY KEY(issuer,subject,request_id), UNIQUE(team_id,version)
-    ) STRICT;
+      issuer VARCHAR(191) NOT NULL, subject VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL, fingerprint VARCHAR(191) NOT NULL,
+      team_id VARCHAR(191) NOT NULL, version INT NOT NULL, action VARCHAR(64) NOT NULL, at VARCHAR(64) NOT NULL,
+      PRIMARY KEY(issuer, subject, request_id),
+      UNIQUE KEY uk_team_requests_version (team_id, version),
+      FOREIGN KEY (team_id) REFERENCES teams(id)
+    );
   `);
 }
 
@@ -76,15 +92,15 @@ const effective = `WITH effective AS (
 )`;
 
 export function createTeamStore(db) {
-  atomic(db, () => initialize(db));
+  initialize(db);
   const taskLinks = createTeamTaskLinks(db);
-  const binding = db.prepare(`SELECT t.id, t.name FROM team_projects p JOIN teams t ON t.id=p.team_id WHERE p.project_id=?`);
+  const binding = db.prepare('SELECT t.id, t.name FROM team_projects p JOIN teams t ON t.id=p.team_id WHERE p.project_id=?');
   const member = db.prepare('SELECT id FROM team_principals WHERE team_id=? AND subject=?');
   const group = db.prepare('SELECT id FROM team_principals WHERE team_id=? AND subject IS NULL AND id=?');
   const userGrants = db.prepare(`${effective}
     SELECT p.id AS groupId, p.name, e.role, t.version, CASE WHEN p.subject IS NULL THEN 'group' ELSE 'member' END AS kind FROM effective e
     JOIN teams t ON t.id=e.team_id JOIN team_principals p ON p.team_id=t.id AND p.id=e.principal_id
-    WHERE e.project_id=? AND t.issuer=? AND e.subject=? ORDER BY p.rowid`);
+    WHERE e.project_id=? AND t.issuer=? AND e.subject=? ORDER BY p.seq_id`);
   const unowned = db.prepare(`${effective}
     SELECT 1 FROM team_projects p WHERE p.team_id=? AND NOT EXISTS (
       SELECT 1 FROM effective e WHERE e.project_id=p.project_id AND e.role='Owner' AND (? IS NULL OR e.subject=?)
@@ -105,22 +121,23 @@ export function createTeamStore(db) {
 
   function readCatalog({ issuer, subject }) {
     const teams = db.prepare(`SELECT t.id, t.name, t.version, t.creator FROM teams t
-      JOIN team_principals p ON p.team_id=t.id WHERE t.issuer=? AND p.subject=? ORDER BY t.rowid`).all(issuer, subject);
+      JOIN team_principals p ON p.team_id=t.id WHERE t.issuer=? AND p.subject=? ORDER BY t.seq_id`).all(issuer, subject);
     return teamCatalogSchema.parse({ subject, teams: teams.map(({ id, name, version, creator }) => {
       const members = db.prepare(`SELECT subject, name FROM team_principals
-        WHERE team_id=? AND subject IS NOT NULL ORDER BY rowid`).all(id);
-      const groups = db.prepare(`SELECT id, name FROM team_principals WHERE team_id=? AND subject IS NULL ORDER BY rowid`)
+        WHERE team_id=? AND subject IS NOT NULL ORDER BY seq_id`).all(id);
+      const groups = db.prepare('SELECT id, name FROM team_principals WHERE team_id=? AND subject IS NULL ORDER BY seq_id')
         .all(id).map(row => ({ ...row, subjects: [] }));
       const subjects = db.prepare(`SELECT m.group_id, p.subject FROM team_memberships m
-        JOIN team_principals p ON p.team_id=m.team_id AND p.id=m.member_id WHERE m.team_id=? ORDER BY m.rowid`).all(id);
+        JOIN team_principals p ON p.team_id=m.team_id AND p.id=m.member_id WHERE m.team_id=? ORDER BY m.seq_id`).all(id);
       const byGroup = new Map(groups.map(g => [g.id, g.subjects]));
       for (const row of subjects) byGroup.get(row.group_id).push(row.subject);
       const projects = db.prepare(`${effective}
         SELECT c.id, c.name, MAX(e.role='Owner') AS owner FROM workspace_catalog c
-        JOIN effective e ON e.project_id=c.id WHERE e.team_id=? AND e.subject=? GROUP BY c.id ORDER BY c.rowid`).all(id, subject);
+        JOIN effective e ON e.project_id=c.id WHERE e.team_id=? AND e.subject=?
+        GROUP BY c.id, c.name, c.seq_id ORDER BY c.seq_id`).all(id, subject);
       const assignments = db.prepare(`SELECT CASE WHEN p.subject IS NULL THEN 'group' ELSE 'member' END AS kind,
         COALESCE(p.subject,p.id) AS target, g.role FROM team_grants g
-        JOIN team_principals p ON p.team_id=g.team_id AND p.id=g.principal_id WHERE g.project_id=? ORDER BY g.rowid`);
+        JOIN team_principals p ON p.team_id=g.team_id AND p.id=g.principal_id WHERE g.project_id=? ORDER BY g.seq_id`);
       return { id, name, version, ...taskLinks.settings(id), admin: creator === subject, members, groups,
         projects: projects.map(p => ({ ...p, owner: Boolean(p.owner), grants: p.owner ? assignments.all(p.id) : [] })) };
     }) });
@@ -128,7 +145,8 @@ export function createTeamStore(db) {
 
   function addMember(id, subject, name) {
     if (member.get(id, subject)) throw conflict('该账号已是工作区成员。');
-    db.prepare('INSERT INTO team_principals VALUES (?, ?, ?, ?, NULL)').run(id, randomUUID(), subject, name);
+    db.prepare('INSERT INTO team_principals (team_id, id, subject, name, group_key) VALUES (?, ?, ?, ?, NULL)')
+      .run(id, randomUUID(), subject, name);
   }
 
   function saveGroup(id, { groupId, name, subjects }) {
@@ -142,9 +160,10 @@ export function createTeamStore(db) {
       db.prepare('DELETE FROM team_memberships WHERE team_id=? AND group_id=?').run(id, groupId);
     } else {
       groupId = randomUUID();
-      db.prepare('INSERT INTO team_principals VALUES (?, ?, NULL, ?, ?)').run(id, groupId, name, key);
+      db.prepare('INSERT INTO team_principals (team_id, id, subject, name, group_key) VALUES (?, ?, NULL, ?, ?)')
+        .run(id, groupId, name, key);
     }
-    const insert = db.prepare('INSERT INTO team_memberships VALUES (?, ?, ?)');
+    const insert = db.prepare('INSERT INTO team_memberships (team_id, group_id, member_id) VALUES (?, ?, ?)');
     for (const subject of subjects) {
       const principal = member.get(id, subject);
       if (!principal) throw badRequest('只能选择当前工作区的成员。');
@@ -158,8 +177,8 @@ export function createTeamStore(db) {
     if (role === null) {
       db.prepare('DELETE FROM team_grants WHERE team_id=? AND project_id=? AND principal_id=?').run(id, projectId, principal.id);
     } else {
-      db.prepare(`INSERT INTO team_grants VALUES (?, ?, ?, ?)
-        ON CONFLICT(team_id,project_id,principal_id) DO UPDATE SET role=excluded.role`).run(id, projectId, principal.id, role);
+      db.prepare(`INSERT INTO team_grants (team_id, project_id, principal_id, role) VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE role=VALUES(role)`).run(id, projectId, principal.id, role);
     }
   }
 
@@ -190,7 +209,7 @@ export function createTeamStore(db) {
         // 旧项目的原归属由入口先核对；此处持有目录写锁，禁止重复关联或跨区迁移。
         const target = action === 'createProject' ? createProject(input.name) : projectId;
         if (binding.get(target) || !db.prepare('SELECT 1 FROM workspace_catalog WHERE id=?').get(target)) throw denied();
-        db.prepare('INSERT INTO team_projects VALUES (?, ?)').run(id, target);
+        db.prepare('INSERT INTO team_projects (team_id, project_id) VALUES (?, ?)').run(id, target);
         grant(id, target, 'member', subject, 'Owner');
         break;
       }
@@ -219,16 +238,17 @@ export function createTeamStore(db) {
         const key = nameKey(input.name);
         if (db.prepare('SELECT 1 FROM teams WHERE issuer=? AND creator=? AND name_key=?').get(issuer, subject, key))
           throw conflict('你已创建同名工作区。');
-        db.prepare('INSERT INTO teams VALUES (?, ?, ?, ?, ?, 1)').run(id, issuer, subject, input.name, key);
+        db.prepare('INSERT INTO teams (id, issuer, creator, name, name_key, version) VALUES (?, ?, ?, ?, ?, 1)')
+          .run(id, issuer, subject, input.name, key);
         taskLinks.defaults(id);
         const label = displayName?.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, '').trim() || subject;
         addMember(id, subject, label.slice(0, 100).replace(/\p{Cs}$/u, ''));
       } else update(identity, input, createProject);
       if (action === 'attachProject') attached(input.projectId);
-      db.prepare('INSERT INTO team_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      db.prepare('INSERT INTO team_requests (issuer, subject, request_id, fingerprint, team_id, version, action, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(issuer, subject, requestId, fingerprint, id, (input.version ?? 0) + 1, action, new Date().toISOString());
       // 与首个目录变更同步提交；旧版不得忽略工作区授权后按旧范围开放项目。
-      db.exec('PRAGMA user_version = 12');
+      db.setSchemaVersion(12);
       return catalog(identity);
     });
   }

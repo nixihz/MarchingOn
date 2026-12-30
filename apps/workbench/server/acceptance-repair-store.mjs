@@ -7,14 +7,16 @@ const fingerprint = input => createHash('sha256').update(JSON.stringify(input)).
 export function createAcceptanceRepairStore({ db, getTask }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS acceptance_repairs (
-      id TEXT PRIMARY KEY, task_id TEXT NOT NULL, run_version INTEGER NOT NULL,
-      state TEXT NOT NULL, data TEXT NOT NULL
+      seq_id BIGINT NOT NULL AUTO_INCREMENT,
+      id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, run_version INT NOT NULL,
+      state VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL,
+      active_lock TINYINT GENERATED ALWAYS AS (IF(state IN ('active','stopping'), 1, NULL)) VIRTUAL,
+      UNIQUE KEY uk_acceptance_repairs_seq (seq_id),
+      UNIQUE KEY one_active_acceptance_repair (active_lock)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_active_acceptance_repair
-      ON acceptance_repairs((1)) WHERE state IN ('active','stopping');
     CREATE TABLE IF NOT EXISTS acceptance_repair_requests (
-      request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, repair_id TEXT NOT NULL,
-      kind TEXT NOT NULL, fingerprint TEXT NOT NULL
+      request_id VARCHAR(191) PRIMARY KEY, task_id VARCHAR(191) NOT NULL, repair_id VARCHAR(191) NOT NULL,
+      kind VARCHAR(64) NOT NULL, fingerprint VARCHAR(191) NOT NULL
     );
   `);
   function raw(id) {
@@ -45,7 +47,7 @@ export function createAcceptanceRepairStore({ db, getTask }) {
     existing,
     list(taskId) {
       getTask(taskId);
-      return db.prepare('SELECT data FROM acceptance_repairs WHERE task_id=? ORDER BY rowid DESC').all(taskId).map(row => JSON.parse(row.data));
+      return db.prepare('SELECT data FROM acceptance_repairs WHERE task_id=? ORDER BY seq_id DESC').all(taskId).map(row => JSON.parse(row.data));
     },
     get(taskId, id) {
       getTask(taskId); const run = raw(id);
@@ -74,7 +76,7 @@ export function createAcceptanceRepairStore({ db, getTask }) {
           sourceDigest, externalRecordsDigest };
         db.prepare('INSERT INTO acceptance_repairs(id,task_id,run_version,state,data) VALUES (?,?,?,?,?)')
           .run(run.id, taskId, 1, 'active', JSON.stringify(run));
-        db.prepare('INSERT INTO acceptance_repair_requests VALUES (?,?,?,?,?)')
+        db.prepare('INSERT INTO acceptance_repair_requests (request_id, task_id, repair_id, kind, fingerprint) VALUES (?,?,?,?,?)')
           .run(input.requestId, taskId, run.id, 'start', fingerprint(input));
         return { kind: 'created', record: run };
       });
@@ -89,7 +91,7 @@ export function createAcceptanceRepairStore({ db, getTask }) {
         if (duplicate) return duplicate;
         const run = this.get(taskId, id); const expected = run.runVersion;
         if (run.state.kind === 'active') { run.state = { kind: 'stopping', requestedAt: now() }; save(run, expected); }
-        db.prepare('INSERT INTO acceptance_repair_requests VALUES (?,?,?,?,?)')
+        db.prepare('INSERT INTO acceptance_repair_requests (request_id, task_id, repair_id, kind, fingerprint) VALUES (?,?,?,?,?)')
           .run(input.requestId, taskId, id, 'stop', fingerprint(request));
         return { repair: run, reused: false };
       });

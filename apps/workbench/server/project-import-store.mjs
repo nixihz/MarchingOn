@@ -14,8 +14,11 @@ export function checkedImportSnapshot(snapshot, id, digest) {
 
 export function createProjectImportStore(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS project_imports (
-    id TEXT PRIMARY KEY, subject TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
-    metadata TEXT NOT NULL, files TEXT, disabled_at TEXT, UNIQUE(subject, request_id)
+    seq_id BIGINT NOT NULL AUTO_INCREMENT,
+    id VARCHAR(191) PRIMARY KEY, subject VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL, digest VARCHAR(191) NOT NULL,
+    metadata LONGTEXT NOT NULL, files LONGTEXT, disabled_at VARCHAR(64),
+    UNIQUE KEY uk_project_imports_seq (seq_id),
+    UNIQUE KEY uk_project_imports_req (subject, request_id)
   )`);
   const byId = db.prepare('SELECT subject, metadata, disabled_at FROM project_imports WHERE id = ?');
   const byRequest = db.prepare('SELECT subject, metadata, disabled_at, digest FROM project_imports WHERE subject = ? AND request_id = ?');
@@ -28,10 +31,10 @@ export function createProjectImportStore(db) {
   }
   return {
     list(subject) {
-      return db.prepare('SELECT subject, metadata, disabled_at FROM project_imports ORDER BY rowid DESC').all().map(row => present(row, subject));
+      return db.prepare('SELECT subject, metadata, disabled_at FROM project_imports ORDER BY seq_id DESC').all().map(row => present(row, subject));
     },
     listActive() {
-      return db.prepare('SELECT metadata FROM project_imports WHERE disabled_at IS NULL ORDER BY rowid DESC').all().map(row => JSON.parse(row.metadata));
+      return db.prepare('SELECT metadata FROM project_imports WHERE disabled_at IS NULL ORDER BY seq_id DESC').all().map(row => JSON.parse(row.metadata));
     },
     receipt(subject, requestId) {
       const row = byRequest.get(subject, requestId);
