@@ -78,14 +78,22 @@ function within(root, target) {
   return path === '' || (!path.startsWith('..') && !isAbsolute(path));
 }
 
-function authorizeRequest(request, port, hostedOrigin) {
+function authorizeRequest(request, port, hostedOrigin, { selfHosted = false, allowedOrigins = null } = {}) {
+  const host = request.headers.host;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-  if (!hostedOrigin && !hosts.has(request.headers.host)) throw new AppError(403, 'host_not_allowed', '只允许通过本机地址访问。');
+  if (!hostedOrigin && !selfHosted && !hosts.has(host)) throw new AppError(403, 'host_not_allowed', '只允许通过本机地址访问。');
+  if (selfHosted && (typeof host !== 'string' || !/^[A-Za-z0-9._:[\]-]+$/.test(host)))
+    throw new AppError(403, 'host_not_allowed', '请求主机头无效。');
   const origin = request.headers.origin;
-  const allowedOrigins = new Set([...hosts].map(host => `http://${host}`));
-  allowedOrigins.add('http://127.0.0.1:5173');
-  allowedOrigins.add('http://localhost:5173');
-  if (hostedOrigin ? ((origin || writeMethods.has(request.method)) && origin !== hostedOrigin) : origin && !allowedOrigins.has(origin))
+  const validOrigins = new Set([...hosts].map(item => `http://${item}`));
+  validOrigins.add('http://127.0.0.1:5173');
+  validOrigins.add('http://localhost:5173');
+  if (selfHosted && host) {
+    validOrigins.add(`http://${host}`);
+    validOrigins.add(`https://${host}`);
+  }
+  if (allowedOrigins) for (const item of allowedOrigins) validOrigins.add(item);
+  if (hostedOrigin ? ((origin || writeMethods.has(request.method)) && origin !== hostedOrigin) : origin && !validOrigins.has(origin))
     throw new AppError(403, 'origin_not_allowed', '请求来源不在工作台范围内。');
   if (writeMethods.has(request.method)) {
     if (request.headers['sec-fetch-site'] === 'cross-site') throw new AppError(403, 'origin_not_allowed', '不接受跨站修改请求。');
@@ -634,7 +642,7 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
 }
 
 export function createApp(options) {
-  const { store, hostedOrigin = null, hostedIdentity = null, mcpGroups = null } = options;
+  const { store, hostedOrigin = null, hostedIdentity = null, mcpGroups = null, selfHosted = false, allowedOrigins = null } = options;
   const issuer = hostedOrigin ? hostedIdentity?.issuer : 'local';
   if (store.access.enabled && store.access.issuer !== issuer) throw new Error('项目已绑定其他身份来源。');
   const original = projectHandler(options);
@@ -730,7 +738,7 @@ export function createApp(options) {
       if (hostedOrigin && request.url === hostedMcpPath) {
         return await serveHostedMcp({ request, response, origin: hostedOrigin, tokens: store.mcpTokens, dispatch: dispatchWorkbench });
       }
-      authorizeRequest(request, server.address().port, hostedOrigin);
+      authorizeRequest(request, server.address().port, hostedOrigin, { selfHosted, allowedOrigins });
       let url;
       try { url = new URL(request.url, `http://${request.headers.host}`); } catch { throw badRequest('请求地址无效。'); }
       const { pathname: path } = url;
@@ -740,7 +748,17 @@ export function createApp(options) {
           if (!hostedIdentity) throw hostedIdentityUnavailable();
           await hostedIdentity.ensureReady();
         }
-        return json(response, 200, { status: 'ok', mode: hostedOrigin ? 'hosted' : 'local', version: '0.8.0' });
+        try {
+          store.ping?.();
+        } catch {
+          throw new AppError(503, 'database_unavailable', 'MySQL 数据库连接不可用。');
+        }
+        return json(response, 200, {
+          status: 'ok',
+          mode: hostedOrigin ? 'hosted' : (selfHosted ? 'self-hosted' : 'local'),
+          database: 'mysql',
+          version: '0.8.0',
+        });
       }
       let subject = 'local-operator';
       if (hostedOrigin && (path === '/api' || path.startsWith('/api/'))) {

@@ -1,0 +1,38 @@
+# 自托管一体镜像：同时包含前端构建产物、Node.js 24 后端服务与 MySQL2 生产依赖。
+FROM node:24-bookworm-slim AS builder
+WORKDIR /build
+
+RUN npm install -g pnpm@10.20.0 --registry=https://registry.npmmirror.com
+
+COPY apps/workbench/package.json apps/workbench/pnpm-lock.yaml ./apps/workbench/
+RUN cd apps/workbench && pnpm install --frozen-lockfile --ignore-scripts --registry=https://registry.npmmirror.com
+
+COPY PRODUCT.md GLOSSARY.md AGENTS.md DESIGN.md README.md ./
+COPY docs ./docs
+COPY apps/workbench ./apps/workbench
+
+# 构建前端静态资源与安装页下载包，随后仅保留运行时生产依赖。
+RUN cd apps/workbench && pnpm build && pnpm prune --prod
+
+FROM node:24-bookworm-slim AS runtime
+WORKDIR /srv/marchingon
+
+COPY --from=builder /build/PRODUCT.md /build/GLOSSARY.md /build/AGENTS.md /build/DESIGN.md /build/README.md ./
+COPY --from=builder /build/docs ./docs
+COPY --from=builder /build/apps/workbench/package.json ./apps/workbench/package.json
+COPY --from=builder /build/apps/workbench/node_modules ./apps/workbench/node_modules
+COPY --from=builder /build/apps/workbench/dist ./apps/workbench/dist
+COPY --from=builder /build/apps/workbench/server ./apps/workbench/server
+COPY --from=builder /build/apps/workbench/contracts ./apps/workbench/contracts
+COPY --from=builder /build/apps/workbench/skills ./apps/workbench/skills
+COPY --from=builder /build/apps/workbench/methods ./apps/workbench/methods
+
+RUN chmod -R a+rX . && mkdir -p apps/workbench/.local && chown node:node apps/workbench/.local && chmod 700 apps/workbench/.local
+
+ENV NODE_ENV=production \
+    MARCHINGON_SELF_HOSTED=1 \
+    PORT=4140
+
+EXPOSE 4140
+USER node
+CMD ["node", "apps/workbench/server/index.mjs"]

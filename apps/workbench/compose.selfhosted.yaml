@@ -1,0 +1,36 @@
+services:
+  marchingon:
+    build:
+      context: ../..
+      dockerfile: apps/workbench/Dockerfile.selfhosted
+    image: marchingon-workbench:selfhosted
+    container_name: marchingon
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      MARCHINGON_SELF_HOSTED: "1"
+      PORT: "4140"
+      MARCHINGON_MYSQL_HOST: ${MARCHINGON_MYSQL_HOST:-database_mysql}
+      MARCHINGON_MYSQL_PORT: ${MARCHINGON_MYSQL_PORT:-3306}
+      MARCHINGON_MYSQL_USER: ${MARCHINGON_MYSQL_USER:-marchingon}
+      MARCHINGON_MYSQL_PASSWORD: ${MARCHINGON_MYSQL_PASSWORD:?请设置 MARCHINGON_MYSQL_PASSWORD}
+      MARCHINGON_MYSQL_DATABASE: ${MARCHINGON_MYSQL_DATABASE:-marchingon}
+      MARCHINGON_ALLOWED_ORIGINS: ${MARCHINGON_ALLOWED_ORIGINS:-}
+    ports:
+      - "${MARCHINGON_PORT:-4140}:4140"
+    volumes:
+      - marchingon-local:/srv/marchingon/apps/workbench/.local
+    networks:
+      - database_default
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4140/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  marchingon-local: {}
+
+networks:
+  database_default:
+    external: true

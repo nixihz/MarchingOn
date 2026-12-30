@@ -39,9 +39,12 @@ const projectRoot = resolve(appRoot, '../..');
 const rehearsal = rehearsalProfile();
 const runtimePaths = workbenchRuntimePaths({ profile: rehearsal });
 const hosted = process.env.MARCHINGON_HOSTED === '1';
+const selfHosted = !hosted && process.env.MARCHINGON_SELF_HOSTED === '1';
 const hostedIdentity = hosted ? createHostedIdentity() : null;
 const accessConfig = loadProjectAccess(process.env, hostedIdentity?.issuer ?? 'local');
-const port = Number(hosted ? (process.env.PORT || '4140') : (process.env.MARCHINGON_PORT ?? rehearsal?.port ?? '4140'));
+const port = Number((hosted || selfHosted) ? (process.env.PORT || process.env.MARCHINGON_PORT || '4140') : (process.env.MARCHINGON_PORT ?? rehearsal?.port ?? '4140'));
+const listenHost = process.env.MARCHINGON_HOST || ((hosted || selfHosted) ? '0.0.0.0' : '127.0.0.1');
+const allowedOrigins = (process.env.MARCHINGON_ALLOWED_ORIGINS || '').split(',').map(item => item.trim()).filter(Boolean);
 const artifactRoot = runtimePaths.artifactRoot;
 const targets = defaultEngineeringTargets();
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('MARCHINGON_PORT 必须是有效端口。');
@@ -161,11 +164,13 @@ const server = createApp({ store, distDir: resolve(appRoot, 'dist'), runManager,
   mcpGroups: mcpGroupResolver(process.env.MARCHINGON_MCP_GROUPS_FILE),
   teamBootstrapSubject: process.env.MARCHINGON_TEAM_BOOTSTRAP_SUBJECT,
   legacyOwnerActor: process.env.MARCHINGON_LEGACY_OWNER_ACTOR,
-  hostedOrigin: hosted ? 'https://marching-on.example.com' : null, hostedIdentity });
-server.listen(port, hosted ? '0.0.0.0' : '127.0.0.1', () => {
-  if (hosted) return console.log('MarchingOn 托管工作台已启动，数据保存在 SQLite 持久卷。');
-  console.log(`MarchingOn 工作台：http://127.0.0.1:${port}`);
-  console.log('本机单用户模式；Conduit 仅提供固定前端本地发布演练，Shipyard 仅可只读查询历史运行。');
+  hostedOrigin: hosted ? 'https://marching-on.example.com' : null, hostedIdentity,
+  selfHosted, allowedOrigins });
+server.listen(port, listenHost, () => {
+  if (hosted) return console.log('MarchingOn 托管工作台已启动，数据保存在 MySQL。');
+  if (selfHosted) return console.log(`MarchingOn 自托管工作台已启动：http://${listenHost}:${port}，数据保存在 MySQL。`);
+  console.log(`MarchingOn 工作台：http://${listenHost}:${port}`);
+  console.log('本机单用户模式；数据保存在 MySQL；Conduit 仅提供固定前端本地发布演练，Shipyard 仅可只读查询历史运行。');
 });
 
 let closing = false;

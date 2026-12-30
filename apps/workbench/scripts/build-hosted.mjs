@@ -35,11 +35,23 @@ await build({
   outfile: join(runtime, 'apps/workbench/server/work-records.mjs'),
   bundle: true, platform: 'node', target: 'node24', format: 'esm', external: ['./errors.mjs', './task-access.mjs'],
 });
-// 将 MCP SDK 与工具编入服务入口，保持运行镜像无 node_modules。
-const { metafile } = await build({
+// 将 MCP SDK、MySQL2 工作线程与工具编入服务入口，保持运行镜像无 node_modules。
+const { metafile: mcpMetafile } = await build({
   absWorkingDir: workbench,
   entryPoints: ['server/mcp/hosted-http.mjs'],
   outfile: join(runtime, 'apps/workbench/server/mcp/hosted-http.mjs'),
   bundle: true, platform: 'node', target: 'node24', format: 'esm', external: ['../errors.mjs'], metafile: true,
 });
-await writeFile(join(runtime, 'MCP-THIRD-PARTY-NOTICES.txt'), await collectNotices(metafile.inputs));
+const { metafile: mysqlMetafile } = await build({
+  absWorkingDir: workbench,
+  entryPoints: ['server/mysql-worker.mjs'],
+  outfile: join(runtime, 'apps/workbench/server/mysql-worker.mjs'),
+  bundle: true, platform: 'node', target: 'node24', format: 'esm',
+  // mysql2 为 CJS 依赖，打包进 ESM 产物时补齐 createRequire 垫片供内部动态加载 Node 内置模块。
+  banner: { js: "import { createRequire as __moCreateRequire } from 'node:module'; const require = __moCreateRequire(import.meta.url);" },
+  metafile: true,
+});
+await writeFile(
+  join(runtime, 'MCP-THIRD-PARTY-NOTICES.txt'),
+  await collectNotices({ ...mcpMetafile.inputs, ...mysqlMetafile.inputs }),
+);
