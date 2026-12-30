@@ -100,6 +100,71 @@ test('MySQL 存储层全链路：建表、任务 CRUD、乐观锁、工作区子
     assert.equal(health.mode, 'self-hosted');
     assert.equal(health.database, 'mysql');
 
+    // 验证自托管模式下的 MCP Token 签发、Streamable HTTP MCP 握手与工具枚举、撤销拒绝
+    const selfOrigin = `http://127.0.0.1:${port}`;
+    const issueRes = await fetch(`${selfOrigin}/api/mcp-tokens`, {
+      method: 'POST',
+      headers: {
+        origin: selfOrigin,
+        'content-type': 'application/json',
+        'x-marchingon-client': 'workbench',
+      },
+      body: JSON.stringify({ name: 'selfhosted-mcp-test', days: '7' }),
+    });
+    assert.equal(issueRes.status, 201);
+    const issuedMcp = await issueRes.json();
+    const mcpRes = await fetch(`${selfOrigin}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        authorization: `Bearer ${issuedMcp.token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0.0' } },
+      }),
+    });
+    assert.equal(mcpRes.status, 200);
+    const mcpPayload = await mcpRes.json();
+    assert.equal(mcpPayload.result?.serverInfo?.name, 'marchingon');
+
+    const toolsRes = await fetch(`${selfOrigin}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        authorization: `Bearer ${issuedMcp.token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    });
+    assert.equal(toolsRes.status, 200);
+    const toolsPayload = await toolsRes.json();
+    assert.ok(Array.isArray(toolsPayload.result?.tools) && toolsPayload.result.tools.length > 0);
+
+    const revokeRes = await fetch(`${selfOrigin}/api/mcp-tokens/${issuedMcp.credential.id}`, {
+      method: 'DELETE',
+      headers: {
+        origin: selfOrigin,
+        'content-type': 'application/json',
+        'x-marchingon-client': 'workbench',
+      },
+      body: '{}',
+    });
+    assert.equal(revokeRes.status, 200);
+    const deniedRes = await fetch(`${selfOrigin}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        authorization: `Bearer ${issuedMcp.token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }),
+    });
+    assert.equal(deniedRes.status, 401);
+
     // 重新打开同一 MySQL 主库验证数据已真实持久化
     await new Promise(done => server.close(done));
     server = null;

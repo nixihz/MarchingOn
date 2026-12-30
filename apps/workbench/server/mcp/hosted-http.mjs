@@ -40,9 +40,10 @@ function callWorkbench(dispatch, origin, tokens, grant, signal, project) {
   };
 }
 
-export async function serveHostedMcp({ request, response, origin, tokens, dispatch }) {
+export async function serveHostedMcp({ request, response, origin, allowedOrigins = null, tokens, dispatch }) {
   const origins = request.headersDistinct.origin ?? [];
-  if (origins.length && (origins.length !== 1 || origins[0] !== origin))
+  const validOrigin = value => value === origin || Boolean(allowedOrigins?.includes(value));
+  if (origins.length && (origins.length !== 1 || !validOrigin(origins[0])))
     throw new AppError(403, 'origin_not_allowed', '请求来源不在工作台范围内。');
   const auth = request.headersDistinct.authorization ?? [];
   const token = auth.length === 1 && /^Bearer ([^,\s]+)$/i.exec(auth[0]);

@@ -9,9 +9,8 @@ function ensureWorker() {
   const signal = new Int32Array(signalBuffer);
   const { port1, port2 } = new MessageChannel();
   const worker = new Worker(new URL('./mysql-worker.mjs', import.meta.url), {
-    // 过滤 --input-type，避免主进程以 --input-type=module -e 启动时文件型 Worker 报 ERR_INPUT_TYPE_NOT_ALLOWED。
-    execArgv: process.execArgv.filter((arg, index, list) =>
-      !arg.startsWith('--input-type') && list[index - 1] !== '--input-type'),
+    // 隔离主进程 execArgv（如 --input-type 或 node --test 注入参数），避免工作线程启动报无效参数。
+    execArgv: [],
     workerData: { signalBuffer, replyPort: port2 },
     transferList: [port2],
   });

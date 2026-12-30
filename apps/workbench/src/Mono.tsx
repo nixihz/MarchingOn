@@ -18,6 +18,7 @@ import './components/task-brief.css';
 import './mono.css';
 
 const hosted = import.meta.env.MODE === 'hosted';
+const remoteMcp = hosted || import.meta.env.MODE === 'selfhosted';
 const sections = {
   mono: { id: 'entry', title: '项目手册', Icon: BookOpen },
   workflows: { id: 'workflow', title: '工作流程', Icon: Network },
@@ -167,7 +168,7 @@ function Agent({ project, library }: { project: Project; library: Publication })
   const [readOnly, setReadOnly] = useState(false);
   const [copy, setCopy] = useState('复制');
   const root = project.rootPath ? project.rootPath.replace(/["`$\\]/g, '\\$&') : '$PWD';
-  const endpoint = hosted ? location.origin + '/api/mcp' :
+  const endpoint = remoteMcp ? location.origin + '/api/mcp' :
     'codex mcp add marchingon-local -- node "' + root + '/apps/workbench/scripts/harness-mcp.mjs"' +
       (readOnly ? ' --mono' : '') + ' --port ' + (location.port || '4140');
   async function verify() {
@@ -193,9 +194,9 @@ function Agent({ project, library }: { project: Project; library: Publication })
     <p>{project.managed ? '当前项目使用已发布资料。可以接入外部 Agent，本工作台未为此项目配置执行宿主。'
       : host?.installed ? '检测到本机分析宿主。工程操作还需核对项目绑定和当前权限。'
       : '本机分析宿主尚未就绪或未能核实。仍可用外部 Agent 读取已发布资料。'}</p>
-    <h2>{hosted ? '托管 MCP 地址' : '本地 MCP'}</h2>
-    <p>{hosted ? '使用个人令牌连接此工作台。' : '安装 Node.js 24 后，在 MarchingOn 仓库根目录运行下列命令，随后新开会话。使用时保持工作台服务运行。'}</p>
-    {!hosted && <label>接入模式<select value={readOnly ? 'mono' : 'full'} onChange={event => {
+    <h2>{remoteMcp ? (hosted ? '托管 MCP 地址' : '远程 MCP 地址') : '本地 MCP'}</h2>
+    <p>{remoteMcp ? '使用个人令牌连接此工作台。' : '安装 Node.js 24 后，在 MarchingOn 仓库根目录运行下列命令，随后新开会话。使用时保持工作台服务运行。'}</p>
+    {!remoteMcp && <label>接入模式<select value={readOnly ? 'mono' : 'full'} onChange={event => {
       setReadOnly(event.target.value === 'mono');
       setCopy('复制');
     }}>
@@ -206,7 +207,7 @@ function Agent({ project, library }: { project: Project; library: Publication })
       try { await navigator.clipboard.writeText(endpoint); setCopy('已复制'); }
       catch { setCopy('请手动复制'); }
     }}><Copy />{copy}</button></div>
-    {hosted && <button className="button" onClick={() => setAccess(true)}>管理个人令牌</button>}
+    {remoteMcp && <button className="button" onClick={() => setAccess(true)}>管理个人令牌</button>}
     {access && <McpAccessDialog onClose={() => setAccess(false)} />}
     <h2>仓库项目声明</h2>
     <p>多个项目共用同一个 MCP 连接。将下面的声明写入「{project.name}」对应仓库的 <code>AGENTS.md</code>。每次调用工具都传入声明中的项目 ID 作为 <code>project</code>，无需切换连接。</p>

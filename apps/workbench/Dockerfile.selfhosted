@@ -11,8 +11,8 @@ COPY PRODUCT.md GLOSSARY.md AGENTS.md DESIGN.md README.md ./
 COPY docs ./docs
 COPY apps/workbench ./apps/workbench
 
-# 构建前端静态资源与安装页下载包，随后仅保留运行时生产依赖。
-RUN cd apps/workbench && pnpm build && pnpm prune --prod
+# 构建自托管模式前端静态资源（开放远程 MCP 接入入口）与安装页下载包，随后仅保留运行时生产依赖。
+RUN cd apps/workbench && pnpm build --mode selfhosted && pnpm prune --prod
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /srv/marchingon

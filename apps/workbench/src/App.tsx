@@ -57,6 +57,7 @@ export default function App() {
   const [projectDialog, setProjectDialog] = useState<{ snapshot?: ProjectImport } | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
   const hosted = import.meta.env.MODE === 'hosted';
+  const remoteMcp = hosted || import.meta.env.MODE === 'selfhosted';
 
   const selected = taskLocation.selection ? tasks.find(task => task.id === taskLocation.selection?.id) : tasks[0];
   const [settingsVisit, setSettingsVisit] = useState(0);
@@ -106,11 +107,12 @@ export default function App() {
       <WorkspaceLinks current={view} onOpen={openWorkspace} />
     </aside>
     <div className={libraryView ? 'workspace library-workspace' : 'workspace'}>
-      <header className={hosted ? 'topbar topbar-hosted' : 'topbar'}><div className="breadcrumb"><span>{project?.name ?? '选择项目'}</span><ProjectSwitcher {...switcher} /><span aria-hidden="true">/</span><strong>{workspaceLinks.find(link => link.view === view)?.label}</strong></div>
+      <header className={remoteMcp ? 'topbar topbar-hosted' : 'topbar'}><div className="breadcrumb"><span>{project?.name ?? '选择项目'}</span><ProjectSwitcher {...switcher} /><span aria-hidden="true">/</span><strong>{workspaceLinks.find(link => link.view === view)?.label}</strong></div>
         <div className="topbar-actions">
           {view === 'tasks' ? <button className="button primary" type="button" disabled={!canCreate || loading} onClick={() => create()}><Plus size={18} />新建 Issue</button>
             : <button className="button" type="button" onClick={returnToTasks}>返回 Issues</button>}
-          {hosted ? <><button className="button" type="button" aria-haspopup="dialog" onClick={() => setMcpOpen(true)}>MCP 接入</button><CurrentUserBadge /></> : null}
+          {remoteMcp ? <button className="button" type="button" aria-haspopup="dialog" onClick={() => setMcpOpen(true)}>MCP 接入</button> : null}
+          {hosted ? <CurrentUserBadge /> : null}
         </div>
       </header>
       <nav className="mobile-workspace-nav" aria-label="工作台导航">

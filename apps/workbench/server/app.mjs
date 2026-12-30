@@ -735,8 +735,14 @@ export function createApp(options) {
     response.setHeader('Content-Security-Policy', hostedIdentity?.issuer.startsWith('https://')
       ? CSP.replace("img-src 'self' data:", `img-src 'self' data: ${hostedIdentity.issuer}`) : CSP);
     try {
-      if (hostedOrigin && request.url === hostedMcpPath) {
-        return await serveHostedMcp({ request, response, origin: hostedOrigin, tokens: store.mcpTokens, dispatch: dispatchWorkbench });
+      if ((hostedOrigin || selfHosted) && request.url === hostedMcpPath) {
+        const host = request.headers.host;
+        if (selfHosted && (typeof host !== 'string' || !/^[A-Za-z0-9._:[\]-]+$/.test(host)))
+          throw new AppError(403, 'host_not_allowed', '请求主机头无效。');
+        const forwardedProto = String(request.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+        const proto = forwardedProto === 'https' ? 'https' : 'http';
+        const mcpOrigin = hostedOrigin || `${proto}://${host}`;
+        return await serveHostedMcp({ request, response, origin: mcpOrigin, allowedOrigins, tokens: store.mcpTokens, dispatch: dispatchWorkbench });
       }
       authorizeRequest(request, server.address().port, hostedOrigin, { selfHosted, allowedOrigins });
       let url;
@@ -776,6 +782,9 @@ export function createApp(options) {
         }
         if (await dispatchMcpTokens({ request, response, path, method, subject })) return;
         return await dispatchWorkbench(request, response, url, subject, { identity });
+      }
+      if (selfHosted && (path === '/api/mcp-tokens' || path.startsWith('/api/mcp-tokens/'))) {
+        return await withActor(subject, () => dispatchMcpTokens({ request, response, path, method, subject }));
       }
       await dispatchWorkbench(request, response, url, subject);
     } catch (error) {
