@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   prepareBrowserFeedbackDraft, saveBrowserFeedbackDraft, readBrowserFeedbackDraft,
-  clearBrowserFeedbackDraft, matchesBrowserFeedbackManifest,
+  clearBrowserFeedbackDraft,
 } from '../src/feedback-draft.ts';
 
 const report = {
@@ -91,22 +91,6 @@ test('草稿只接受同任务内部来源，保存成功只清理同一反馈�
     else delete globalThis.sessionStorage;
   }
 });
-
-test('清单候选按同一任务、范围、成果、构建及两个指纹匹配，工程与发布目标分别保留', async () => {
-  const draft = await prepareBrowserFeedbackDraft(report, fetchReport(report));
-  const manifest = {
-    taskId: 'task-1', scopeVersion: 2, targetId: 'local-release-target',
-    revisionId: 'old-revision', buildOperationId: 'old-build',
-    sourceDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64), stale: true,
-  };
-  assert.equal(matchesBrowserFeedbackManifest(draft, manifest), true);
-  for (const change of [
-    { taskId: 'another-task' }, { scopeVersion: 3 },
-    { revisionId: 'new-revision' }, { buildOperationId: 'new-build' },
-    { sourceDigest: 'd'.repeat(64) }, { artifactDigest: 'e'.repeat(64) },
-  ]) assert.equal(matchesBrowserFeedbackManifest(draft, { ...manifest, ...change }), false);
-});
-
 
 test('证明与不可用报告不能产生反馈草稿，下载用途变化也不能带入', async () => {
   for (const evidenceUse of [

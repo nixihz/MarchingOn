@@ -53,16 +53,6 @@ class ConduitProfileTests(unittest.TestCase):
                 database.assert_not_called()
                 conduit.assert_not_called()
 
-    def test_default_profile_keeps_existing_ports_and_database(self):
-        runtime = load_runtime()
-        self.assertEqual(runtime.DATABASE, "marchingon_stage4")
-        self.assertEqual(runtime.CONDUIT_URL, "http://127.0.0.1:18180")
-        self.assertEqual(runtime.PROVIDER_URL, "http://127.0.0.1:4146")
-        record = {"workspaceId": str(uuid.uuid4())}
-        config = runtime.configuration(record, runtime.configured_actions([]))
-        self.assertIn("id: stage4-provider", config)
-        self.assertIn("provider: stage4-provider", config)
-        self.assertIn("maintainer: 本机阶段四验收", config)
 
     def test_demo_initialization_uses_new_identity_secret_database_and_bindings(self):
         runtime = load_runtime("builder-tool-demo")

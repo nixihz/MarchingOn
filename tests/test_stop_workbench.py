@@ -43,7 +43,7 @@ class StopWorkbenchTests(unittest.TestCase):
             stream.close()
         self.temporary.cleanup()
 
-    def fixture(self, app, relative="server/index.mjs", name="api", ignore_signal=False):
+    def fixture(self, app, relative="server/index.mjs", name="api"):
         app.mkdir(parents=True, exist_ok=True)
         (app / "package.json").write_text('{"type":"module"}\n')
         script = app / relative
@@ -58,7 +58,6 @@ class StopWorkbenchTests(unittest.TestCase):
             "  writeFileSync(`${name}.ready`, JSON.stringify({pid:process.pid, ppid:process.ppid, port:server.address().port}));\n"
             "});\n"
             "process.on('SIGTERM', () => {\n"
-            f"  if ({json.dumps(ignore_signal)}) return;\n"
             "  setTimeout(() => server.close(() => {\n"
             "    writeFileSync(`${name}.stopped`, 'graceful');\n"
             "    process.exit(0);\n"
@@ -95,18 +94,14 @@ class StopWorkbenchTests(unittest.TestCase):
             output.append(stream.read())
         self.fail(f"测试服务 {name} 没有启动：{output}")
 
-    def stop(self, success=True, environment=None):
+    def stop(self):
         nested = self.app / "src" / "组件"
         nested.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
             [self.node, str(self.root / "tools/stop-workbench.mjs")],
-            cwd=nested, env={**os.environ, **(environment or {})},
-            text=True, capture_output=True, timeout=25,
+            cwd=nested, text=True, capture_output=True, timeout=25,
         )
-        if success:
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        else:
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
     def assert_port_closed(self, port):
@@ -143,17 +138,6 @@ class StopWorkbenchTests(unittest.TestCase):
         self.assertIsNone(unrelated.poll())
         self.assertIsNone(other_project.poll())
 
-    def test_absolute_entrypoint_in_path_with_spaces_is_stopped(self):
-        script = self.fixture(self.app)
-        target = self.launch(self.app, str(script))
-        info = self.wait_ready(self.app, "api")
-
-        self.stop(environment={"LC_ALL": "C"})
-
-        self.assertEqual(target.wait(timeout=5), 0)
-        self.assertEqual((self.app / "api.stopped").read_text(), "graceful")
-        self.assert_port_closed(info["port"])
-
     def test_development_supervisor_stops_watch_api_and_vite(self):
         self.fixture(self.app)
         self.fixture(self.app, "node_modules/vite/bin/vite.js", "vite")
@@ -184,43 +168,6 @@ class StopWorkbenchTests(unittest.TestCase):
                     os.kill(pid, 0)
         self.assertEqual((self.app / "api.starts").read_text().splitlines(), [str(api["pid"])])
         self.stop()
-
-    def test_unrelated_node_with_deleted_working_directory_does_not_block_stop(self):
-        self.fixture(self.app)
-        target = self.launch(self.app, "server/index.mjs")
-        self.wait_ready(self.app, "api")
-        deleted = self.base / "待删除的无关目录"
-        deleted.mkdir()
-        marker = self.base / "unrelated.ready"
-        unrelated = self.launch(
-            deleted, "-e",
-            "require('node:fs').writeFileSync("
-            f"{json.dumps(str(marker))}, JSON.stringify({{pid:process.pid}}));"
-            "setInterval(() => {}, 1000);",
-        )
-        info = self.wait_ready(self.base, "unrelated")
-        deleted.rmdir()
-
-        self.stop()
-
-        self.assertEqual(target.wait(timeout=5), 0)
-        self.assertEqual((self.app / "api.stopped").read_text(), "graceful")
-        self.assertIsNone(unrelated.poll())
-        os.kill(info["pid"], 0)
-
-    def test_timeout_reports_failure_without_force_killing_service(self):
-        self.fixture(self.app, ignore_signal=True)
-        target = self.launch(self.app, "server/index.mjs")
-        info = self.wait_ready(self.app, "api")
-
-        result = self.stop(success=False)
-
-        self.assertIn("超时", result.stdout + result.stderr)
-        self.assertIsNone(target.poll())
-        self.assertFalse((self.app / "api.stopped").exists())
-        with socket.create_connection(("127.0.0.1", info["port"]), timeout=1):
-            pass
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -212,11 +212,26 @@ test('托管 MCP 逐次读取可信组，缺失、过期和撤权均拒绝', asy
   await publish(peer.groups);
   assert.equal((await list()).structuredContent.total, 0);
   await send(f, access, change(f, 2, 'Viewer'));
+  const publication = await send(f, '/api/mono/' + f.projectId, { base: 0, manual: [
+    { id: 'order', summary: '渠道', scope: '订单', content: '测试原文' }], workflows: [analysis] });
+  assert.equal(publication.status, 201);
+  const check = () => client.callTool({ name: 'discover_workflows', arguments: { project: f.projectId, goal: '分析' } });
+  const report = (await check()).structuredContent;
+  assert.deepEqual(report.connection.roles, ['Viewer']);
+  assert.deepEqual(report.connection.permissions, ['project.read']);
+  assert.equal(report.connection.mode, 'full');
+  assert.equal(report.connection.canRecordProgress, false);
+  assert.match(report.connection.guidance, /负责人/);
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'record_progress'));
   const create = await client.callTool({ name: 'create_task_draft', arguments: {
     title: '不可创建', goal: '拒绝降级后的写入', requestId: 'deny-remote-task',
   } });
   assert.equal(create.structuredContent.code, 'project_forbidden');
   await publish([]);
+  const denied = (await check()).structuredContent;
+  assert.equal(denied.code, 'project_forbidden');
+  assert.match(denied.message, /声明.*权限/);
+  assert.equal(denied.connection, undefined);
   assert.equal((await list()).structuredContent.code, 'project_forbidden');
   await publish(peer.groups, 300000);
   assert.equal((await list()).structuredContent.code, 'mcp_groups_unavailable');

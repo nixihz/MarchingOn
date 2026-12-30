@@ -63,7 +63,7 @@ function sourceFiles(target) {
   return { files, readFiles };
 }
 
-export function createImplementationManager({ store, targets = [], recordRoot, adapter = createImplementationAdapter(), beforeAction = null, beforePropose = null, renameFile = renameSync } = {}) {
+export function createImplementationManager({ store, targets = [], recordRoot, adapter = createImplementationAdapter(), beforeAction = null, beforePropose = null, renameFile = renameSync, snapshotTarget = snapshotEngineeringTarget, inspectTarget } = {}) {
   if (!recordRoot) throw new TypeError('需要代码建议记录目录。');
   const root = resolve(recordRoot);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -156,7 +156,7 @@ export function createImplementationManager({ store, targets = [], recordRoot, a
       });
       assertActive();
       current(run);
-      const snapshot = await snapshotEngineeringTarget(targetFor(run.targetId));
+      const snapshot = await snapshotTarget(targetFor(run.targetId));
       assertActive();
       if (snapshot.digest !== run.sourceDigest) throw new AppError(409, 'source_changed', '生成建议期间代码已变化，请基于新现场重试。');
       if (beforeAction) await beforeAction({ taskId: run.taskId, targetId: run.targetId, kind: 'implementation', actionId: 'propose' });
@@ -186,7 +186,7 @@ export function createImplementationManager({ store, targets = [], recordRoot, a
     },
     async targets() {
       return { targets: await Promise.all([...registered.values()].map(async target => {
-        const description = await publicEngineeringTarget(target);
+        const description = await publicEngineeringTarget(target, inspectTarget);
         return { ...description, files: [...target.implementation.files], readFiles: [...(target.implementation.readFiles ?? [])], mode: 'rehearsal-copy' };
       })) };
     },
@@ -242,7 +242,7 @@ export function createImplementationManager({ store, targets = [], recordRoot, a
         assertAuthorized?.();
         if (beforePropose) await beforePropose(bundle);
         assertAuthorized?.();
-        const snapshot = await snapshotEngineeringTarget(target);
+        const snapshot = await snapshotTarget(target);
         assertAuthorized?.();
         const { files, readFiles } = sourceFiles(target);
         for (const file of [...files, ...readFiles]) if (snapshot.files.find(item => item.path === file.path)?.sha256 !== file.sha256)
@@ -307,7 +307,7 @@ export function createImplementationManager({ store, targets = [], recordRoot, a
         assertApplyActive();
         if (run.reviewedPlan && beforePropose) await beforePropose(bundle);
         assertApplyActive();
-        const snapshot = await snapshotEngineeringTarget(target);
+        const snapshot = await snapshotTarget(target);
         assertApplyActive();
         if (snapshot.digest !== run.sourceDigest) throw new AppError(409, 'source_changed', '现场代码已偏离建议基线，没有应用变更。');
         current(run);

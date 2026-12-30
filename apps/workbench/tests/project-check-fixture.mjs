@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 import { openStore } from '../server/store.mjs';
 import { createEngineeringManager } from '../server/engineering-manager.mjs';
 import { defaultEngineeringTargets } from '../server/engineering-targets.mjs';
@@ -15,9 +15,6 @@ export async function checkFixture(t, { broken = false, wide = false, hideZeroTo
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-browser-verification-'));
   const rootPath = join(directory, 'code');
   await mkdir(join(rootPath, 'frontend'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '浏览器验证测试']); git(['config', 'user.email', 'browser@example.invalid']);
-  await writeFile(join(rootPath, '.gitignore'), 'frontend/dist/\n');
   await writeFile(join(rootPath, 'frontend/index.html'), `<!doctype html><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>固定列表浏览器测试</title>
     <link rel="stylesheet" href="/main.css"><main><input placeholder="请输入接口名称">
@@ -36,10 +33,9 @@ export async function checkFixture(t, { broken = false, wide = false, hideZeroTo
       finally{paint();button.classList.remove('arco-btn-loading');}
     }
     button.addEventListener('click',query);query();`);
-  git(['add', '.']); git(['commit', '-qm', '固定页面基线']); git(['checkout', '-qb', 'test/browser']);
   const target = {
     id: targetId, name: '浏览器真实页面', rootPath, expectedBranch: 'test/browser',
-    baseHead: git(['rev-parse', 'HEAD']), origin: 'registered-existing-checkout',
+    baseHead: 'fixture-base-head', origin: 'registered-existing-checkout',
     includePaths: ['frontend'], artifactPath: 'frontend/dist', fixture: 'demo-demand-list',
     actions: defaultEngineeringTargets()[0].actions,
     commands: {
@@ -61,7 +57,7 @@ export async function checkFixture(t, { broken = false, wide = false, hideZeroTo
     [{ id: 'brief', title: '目标', content: '列表行为', sha256: 'fixed', bytes: 12 }]).bundle;
   const engineering = createEngineeringManager({
     store, targets: [target], artifactRoot: join(directory, 'artifacts'), previewFactory,
-    codetree: { discover: async () => ({ status: 'ok', features: [] }) },
+    codetree: { discover: async () => ({ status: 'ok', features: [] }) }, snapshotTarget: fakeSnapshotTarget,
   });
   const { revision } = await engineering.revision(task.id, {
     version: store.getTask(task.id).version, targetId: target.id, bundleId: bundle.id, implementationRef: '固定测试页面',
@@ -78,13 +74,13 @@ export async function checkFixture(t, { broken = false, wide = false, hideZeroTo
   assert.equal((await operation('preview')).status, 'succeeded');
   const reportRoot = join(directory, 'browser-reports');
   let manager = await createBrowserVerificationManager({
-    store, engineeringManager: engineering, targets: [target], reportRoot, chromium, beforeAction,
+    store, engineeringManager: engineering, targets: [target], reportRoot, chromium, beforeAction, snapshotTarget: fakeSnapshotTarget,
   });
   const state = { directory, rootPath, store, engineering, target, revision, bundle, taskId: task.id, reportRoot, operation,
     get manager() { return manager; },
     async reopen() {
       await manager.close();
-      manager = await createBrowserVerificationManager({ store, engineeringManager: engineering, targets: [target], reportRoot, chromium });
+      manager = await createBrowserVerificationManager({ store, engineeringManager: engineering, targets: [target], reportRoot, chromium, snapshotTarget: fakeSnapshotTarget });
     },
   };
   t.after(async () => { await state.checks?.close(); await manager.close(); await engineering.close(); store.close(); await rm(directory, { recursive: true, force: true }); });

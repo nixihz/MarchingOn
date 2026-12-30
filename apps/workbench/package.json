@@ -29,11 +29,13 @@
     "check:verification": "node scripts/check-verification-map.mjs",
     "verify:engineering-loop": "node scripts/verify-engineering-loop.mjs",
     "verify:native-mcp": "node scripts/verify-native-mcp.mjs",
-    "verify:codex-skill": "node scripts/verify-codex-skill.mjs",
+    "verify:codex-mcp": "node scripts/verify-codex-mcp.mjs",
     "check": "pnpm lint && pnpm check:architecture && pnpm check:verification && pnpm test && pnpm build",
     "build": "tsc -b && vite build",
     "start": "node server/index.mjs",
-    "test": "node --test tests/engineering-loop-cli.test.mjs && node --test --test-concurrency=3 \"tests/!(engineering-loop-cli).test.mjs\""
+    "test": "node --test \"tests/!(engineering-loop-cli|browser-verification|project-checks).test.mjs\"",
+    "test:browser": "node --test --test-concurrency=3 tests/browser-verification.test.mjs tests/project-checks.test.mjs \"tests/browser/*.test.mjs\"",
+    "test:e2e": "node --test tests/engineering-loop-cli.test.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.5",

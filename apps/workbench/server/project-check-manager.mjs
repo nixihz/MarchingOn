@@ -10,7 +10,7 @@ import { parseContractInput } from './contract-validation.mjs';
 const now = () => new Date().toISOString();
 const same = (a, b) => hash(a) === hash(b);
 export function createProjectCheckManager({ store, engineeringManager, browserVerificationManager, projectSetupManager = null,
-  targets = [], beforeAction = null } = {}) {
+  targets = [], beforeAction = null, snapshotTarget = snapshotEngineeringTarget } = {}) {
   const records = store.projectChecks; records.interruptActive();
   const pendingOperations = new Set(); const preparing = new Set(); let closing = false;
   const launches = createLaunchTracker({ onError(error, record) {
@@ -118,7 +118,7 @@ export function createProjectCheckManager({ store, engineeringManager, browserVe
     if (!target) throw new AppError(409, 'check_target_unavailable', '当前成果没有登记的检查目标。');
     if (beforeAction) await beforeAction({ taskId, targetId: revision.targetId, kind: 'engineering' });
     else if (projectSetupManager) await projectSetupManager.assertTaskCurrent(taskId, { kind: 'engineering', targetId: revision.targetId });
-    const snapshot = await snapshotEngineeringTarget(target);
+    const snapshot = await snapshotTarget(target);
     if (snapshot.digest !== revision.digest) throw new AppError(409, 'source_changed', '源码已偏离当前成果。');
     const build = data.operations.find(item => item.actionId === 'build' && item.revisionId === revision.id);
     if (!build || build.status !== 'succeeded' || build.exitCode !== 0 || !build.result?.artifactDigest) throw new AppError(409, 'check_build_required', '请先完成当前成果的最新构建。');

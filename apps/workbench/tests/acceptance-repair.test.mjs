@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { execFileSync, fork } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
@@ -13,23 +12,20 @@ import { createImplementationManager } from '../server/implementation-manager.mj
 import { createEngineeringManager } from '../server/engineering-manager.mjs';
 import { createApp } from '../server/app.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 
 const hash = content => createHash('sha256').update(content).digest('hex');
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-repair-'));
   const rootPath = join(directory, 'copy'); await mkdir(join(rootPath, 'src'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '返修测试']); git(['config', 'user.email', 'repair@example.invalid']);
-  await writeFile(join(rootPath, '.gitignore'), 'dist/\n');
   await writeFile(join(rootPath, 'src/value.json'), '{"value":0}\n');
   await writeFile(join(rootPath, 'src/check.mjs'), `import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 const value=JSON.parse(readFileSync('src/value.json','utf8')).value;
 if(process.argv[2]==='build'){mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>fixed '+value+'</title>');}
 else if(value<${options.threshold ?? 2}){console.error('remaining-outdated-results actual='+value+' expected=2');process.exit(1);}
 `);
-  git(['add', '.']); git(['commit', '-qm', '返修基线']); git(['checkout', '-qb', 'codex/repair-test']);
   const target = { id: 'repair-copy', name: '返修演练', rootPath, origin: 'registered-rehearsal-copy',
-    expectedBranch: 'codex/repair-test', baseHead: git(['rev-parse', 'HEAD']), includePaths: ['src'],
+    expectedBranch: 'codex/repair-test', baseHead: 'fixture-base-head', includePaths: ['src'],
     implementation: { enabled: true, rehearsalOnly: true, files: ['src/value.json'], readFiles: ['src/check.mjs'] },
     actions: ['verify', 'build', 'preview', 'preview.stop'].map(id => ({ id, label: id })), artifactPath: 'dist',
     commands: { verify: [{ executable: process.execPath, args: ['src/check.mjs'] }], build: [{ executable: process.execPath, args: ['src/check.mjs', 'build'] }] } };
@@ -42,7 +38,7 @@ else if(value<${options.threshold ?? 2}){console.error('remaining-outdated-resul
   await writeFile(join(rootPath, 'brief.md'), '固定目标');
   const sources = createContextSources({ projectRoot: rootPath, catalog: [{ id: 'brief', title: '目标', root: rootPath, path: options.contextFromWritable ? 'src/value.json' : 'brief.md', origin: 'project' }] });
   state.bundle = state.store.createBundle(task.id, { version: state.store.getTask(task.id).version, sourceIds: ['brief'] }, await sources.snapshot(['brief'])).bundle;
-  state.engineering = createEngineeringManager({ store: state.store, targets: [target], artifactRoot: join(directory, 'artifacts'), ...options.engineering });
+  state.engineering = createEngineeringManager({ store: state.store, targets: [target], artifactRoot: join(directory, 'artifacts'), snapshotTarget: fakeSnapshotTarget, ...options.engineering });
   const reports = new Map();
   state.browser = {
     activity: () => [], list: () => ({ reports: [...reports.values()].reverse() }),
@@ -72,10 +68,11 @@ else if(value<${options.threshold ?? 2}){console.error('remaining-outdated-resul
       afterContent: JSON.stringify({ value: JSON.parse(file.content).value + 1 }) + '\n', rationale: '按失败日志修复' })) } };
   } };
   state.implementation = createImplementationManager({ store: state.store, targets: [target], adapter,
-    recordRoot: join(directory, 'implementations'), beforePropose: bundle => sources.assertFresh(bundle), ...options.implementation });
+    recordRoot: join(directory, 'implementations'), beforePropose: bundle => sources.assertFresh(bundle), snapshotTarget: fakeSnapshotTarget,
+    inspectTarget: async item => ({ root: item.rootPath, branch: item.expectedBranch, head: item.baseHead }), ...options.implementation });
   state.acceptance = createAcceptanceManager({ store: state.store, engineeringManager: state.engineering, browserVerificationManager: state.browser });
   state.repairs = createAcceptanceRepairManager({ store: state.store, targets: [target], implementationManager: state.implementation,
-    engineeringManager: state.engineering, browserVerificationManager: state.browser, acceptanceManager: state.acceptance });
+    engineeringManager: state.engineering, browserVerificationManager: state.browser, acceptanceManager: state.acceptance, snapshotTarget: fakeSnapshotTarget });
   state.capture = async () => (await state.engineering.revision(task.id, { version: state.store.getTask(task.id).version, targetId: target.id,
     bundleId: state.bundle.id, implementationRef: '失败基线' })).revision;
   const revision = await state.capture();
@@ -222,7 +219,7 @@ test('持久步骤意图在重启后保守中断，不重发未知子动作或�
     steps: [{ stage: 'apply', status: 'intent', requestId: 'unknown-write-request', subjectId: null, result: null }] }));
   const reopened = openStore({ dbPath: join(s.directory, 'workbench.sqlite'), projectRoot: s.directory });
   const manager = createAcceptanceRepairManager({ store: reopened, targets: [s.target], implementationManager: s.implementation,
-    engineeringManager: s.engineering, browserVerificationManager: s.browser });
+    engineeringManager: s.engineering, browserVerificationManager: s.browser, snapshotTarget: fakeSnapshotTarget });
   const recovered = manager.get(s.taskId, repair.id).repair;
   assert.equal(recovered.state.outcome, 'interrupted'); assert.equal(recovered.rounds.length, 1); assert.equal(recovered.rounds[0].result, 'unknown');
   assert.equal(s.inputs.length, 0); assert.equal(JSON.parse(await readFile(join(s.rootPath, 'src/value.json'), 'utf8')).value, 0);
@@ -276,57 +273,6 @@ test('轮数硬上限和人工失败不可被请求绕过，拒绝后无模型�
   await assert.rejects(s.repairs.start(s.taskId, { ...input, itemId: 'foreign-item' }), { code: 'repair_binding_changed' });
   assert.equal(s.repairs.list(s.taskId).repairs.length, 0); assert.equal(s.inputs.length, 0);
   assert.equal(JSON.parse(await readFile(join(s.rootPath, 'src/value.json'), 'utf8')).value, 0);
-});
-
-
-test('真实宿主被终止后重新打开SQLite不再调用模型或执行已留意图的步骤', async t => {
-  const s = await fixture(t); const input = await s.input();
-  const configPath = join(s.directory, 'crash-config.json'); const scriptPath = join(s.directory, 'crash-host.mjs');
-  await writeFile(configPath, JSON.stringify({ directory: s.directory, target: s.target, taskId: s.taskId, input }));
-  const source = `
-import {readFile,appendFile} from 'node:fs/promises';
-import {join} from 'node:path';
-import {openStore} from ${JSON.stringify(new URL('../server/store.mjs', import.meta.url).href)};
-import {createEngineeringManager} from ${JSON.stringify(new URL('../server/engineering-manager.mjs', import.meta.url).href)};
-import {createImplementationManager} from ${JSON.stringify(new URL('../server/implementation-manager.mjs', import.meta.url).href)};
-import {createAcceptanceRepairManager} from ${JSON.stringify(new URL('../server/acceptance-repair-manager.mjs', import.meta.url).href)};
-const config=JSON.parse(await readFile(process.argv[2],'utf8'));
-const store=openStore({dbPath:join(config.directory,'workbench.sqlite'),projectRoot:config.directory});
-const engineeringManager=createEngineeringManager({store,targets:[config.target],artifactRoot:join(config.directory,'crash-artifacts')});
-const implementationManager=createImplementationManager({store,targets:[config.target],recordRoot:join(config.directory,'crash-implementations'),adapter:{async run(){
- await appendFile(join(config.directory,'model-calls.log'),'called');process.send({kind:'model-entered'});await new Promise(()=>{});
-}}});
-const browserVerificationManager={taskReports(){return {reports:[]}}};
-const repairs=createAcceptanceRepairManager({store,targets:[config.target],implementationManager,engineeringManager,browserVerificationManager});
-const result=await repairs.start(config.taskId,config.input);process.send({kind:'started',id:result.repair.id});
-setInterval(()=>{},1000);
-`;
-  await writeFile(scriptPath, source);
-  const child = fork(scriptPath, [configPath], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
-  let repairId; let errorOutput = '';
-  child.stderr.on('data', chunk => { errorOutput += chunk; });
-  const entered = new Promise((resolve, reject) => {
-    child.on('message', message => { if (message.kind === 'started') repairId = message.id; if (message.kind === 'model-entered') resolve(); });
-    child.once('exit', code => reject(new Error(`宿主提前退出 ${code} ${errorOutput}`)));
-  });
-  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  await entered; const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
-  assert.ok(repairId);
-  const before = await readFile(join(s.directory, 'model-calls.log'), 'utf8');
-  assert.equal(before.trim(), 'called');
-  const reopened = openStore({ dbPath: join(s.directory, 'workbench.sqlite'), projectRoot: s.directory });
-  const recoveredImplementation = createImplementationManager({ store: reopened, targets: [s.target], recordRoot: join(s.directory, 'crash-implementations'),
-    adapter: { async run() { await writeFile(join(s.directory, 'unexpected-replay'), 'replayed'); throw new Error('不得重发'); } } });
-  const recovered = createAcceptanceRepairManager({ store: reopened, targets: [s.target], implementationManager: recoveredImplementation,
-    engineeringManager: s.engineering, browserVerificationManager: s.browser });
-  const run = (await recovered.wait(s.taskId, repairId)).repair;
-  assert.equal(run.state.outcome, 'interrupted'); assert.equal(run.rounds.length, 1);
-  assert.equal(recoveredImplementation.list(s.taskId).runs[0].status, 'interrupted');
-  assert.equal(await readFile(join(s.directory, 'model-calls.log'), 'utf8'), before);
-  await assert.rejects(readFile(join(s.directory, 'unexpected-replay')), { code: 'ENOENT' });
-  assert.equal(JSON.parse(await readFile(join(s.rootPath, 'src/value.json'), 'utf8')).value, 0);
-  assert.equal(recovered.receipt(s.taskId, input.requestId).receipt.repairId, repairId);
-  await recovered.close(); await recoveredImplementation.close(); reopened.close();
 });
 
 

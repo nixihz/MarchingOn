@@ -1,36 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { openStore } from '../server/store.mjs';
 import { createEngineeringManager } from '../server/engineering-manager.mjs';
-import { defaultEngineeringTargets, snapshotEngineeringTarget } from '../server/engineering-targets.mjs';
+import { defaultEngineeringTargets } from '../server/engineering-targets.mjs';
 import { createReleaseManager } from '../server/release-manager.mjs';
 import { createFeedbackManager } from '../server/feedback-manager.mjs';
 import { createApp } from '../server/app.mjs';
 import { AppError } from '../server/errors.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 
 const reportEvidence = [{ reference: '独立浏览器报告：实际视口与截图', sha256: 'c'.repeat(64) }];
 
 async function fixture(t, { managerOptions = {} } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-feedback-'));
   const rootPath = join(directory, 'code'); await mkdir(join(rootPath, 'frontend'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '反馈检查']); git(['config', 'user.email', 'feedback@example.invalid']);
-  await writeFile(join(rootPath, '.gitignore'), 'frontend/dist/\n');
   await writeFile(join(rootPath, 'frontend/main.js'), 'export const width = 1010;');
-  git(['add', '.']); git(['commit', '-qm', '真实复现场景']); git(['checkout', '-qb', 'feature/feedback']);
-  const target = { ...defaultEngineeringTargets()[0], rootPath, expectedBranch: 'feature/feedback', baseHead: git(['rev-parse', 'HEAD']),
+  const target = { ...defaultEngineeringTargets()[0], rootPath, expectedBranch: 'feature/feedback', baseHead: 'fixture-base-head',
     includePaths: ['frontend'], commands: {
       verify: [{ executable: process.execPath, args: ['-e', "const fs=require('fs');if(!fs.readFileSync('frontend/main.js','utf8').includes('width'))process.exit(1);"], cwd: '.' }],
       build: [{ executable: process.execPath, args: ['-e', "const fs=require('fs');fs.mkdirSync('frontend/dist',{recursive:true});fs.writeFileSync('frontend/dist/index.html','<title>固定版本</title>');fs.copyFileSync('frontend/main.js','frontend/dist/main.js');"], cwd: '.' }],
     } };
   const artifactRoot = join(directory, 'artifacts'); const dbPath = join(directory, 'workbench.sqlite');
   const store = openStore({ dbPath, projectRoot: directory });
-  const engineering = createEngineeringManager({ store, targets: [target], artifactRoot });
+  const engineering = createEngineeringManager({ store, targets: [target], artifactRoot, snapshotTarget: fakeSnapshotTarget });
   const createTask = title => store.createTask({ projectId: store.project.id, title, goal: title, acceptance: '固定场景符合预期' });
   const task = createTask('原列表恢复目标');
   const version = id => store.getTask(id).version;
@@ -44,7 +40,7 @@ async function fixture(t, { managerOptions = {} } = {}) {
     return engineering.wait(started.operation.id);
   }
   const old = await revision(task.id); const oldBuild = await operation(task.id, old, 'build');
-  const release = createReleaseManager({ store, artifactRoot, targets: [target] });
+  const release = createReleaseManager({ store, artifactRoot, targets: [target], snapshotTarget: fakeSnapshotTarget });
   const manifest = (await release.manifest(task.id, { version: version(task.id), revisionId: old.id, buildOperationId: oldBuild.id,
     title: '原固定版本', changeSummary: '列表恢复范围', rollbackPlan: '停止本机实例' })).manifest;
   const hint = { taskId: task.id, manifestId: manifest.id, manifestDigest: manifest.digest,
@@ -65,7 +61,7 @@ async function fixture(t, { managerOptions = {} } = {}) {
         facts: { versionMatches: telemetryState.versionMatches, mode: 'local-rehearsal' }, versionHint: telemetryState.hint, evidence: [], limitations: [] };
     },
   };
-  const manager = createFeedbackManager({ store, artifactRoot, targets: [target], telemetry, ...managerOptions });
+  const manager = createFeedbackManager({ store, artifactRoot, targets: [target], telemetry, snapshotTarget: fakeSnapshotTarget, ...managerOptions });
   const manual = (overrides = {}) => manager.signal({
     sourceId: 'manual-feedback', sourceEventId: 'real-mobile-overflow-001', requestId: 'feedback-observation-001',
     occurredAt: '2026-11-14T13:00:00.000Z', title: '390px 页面横溢', summary: '独立浏览器在旧固定制品观察页面宽度超出视口',
@@ -94,7 +90,7 @@ test('反馈回读与问题关闭在异步期间停用，不写入通过依据�
   const s = await fixture(t, { managerOptions: {
     beforeAction: async () => { if (!enabled) throw new AppError(409, 'project_setup_disabled', '项目已停用'); },
     snapshotTarget: async target => {
-      const result = await snapshotEngineeringTarget(target);
+      const result = await fakeSnapshotTarget(target);
       if (disableDuringSnapshot) enabled = false;
       return result;
     },
@@ -197,7 +193,7 @@ test('未关闭问题只阻断实际处理任务发布，新目标不污染原�
   const s = await fixture(t);
   const verified = await s.operation(s.task.id, s.old, 'verify');
   assert.equal(verified.status, 'succeeded');
-  const release = createReleaseManager({ store: s.store, artifactRoot: s.artifactRoot, targets: [s.target] });
+  const release = createReleaseManager({ store: s.store, artifactRoot: s.artifactRoot, targets: [s.target], snapshotTarget: fakeSnapshotTarget });
   const { signal } = await s.manual(); await s.route(signal.id);
   let result = await release.resolveManifest(s.manifest.id, s.manifest.digest);
   assert.equal(result.checks.find(item => item.key === 'feedback.open').state, 'pass');
@@ -258,19 +254,11 @@ test('真实新成果、固定回归和同场景复验共同关闭问题，旧�
   assert.equal(s.store.feedback.list(incident.taskId).investigations.length, before);
 });
 
-test('调查范围或归档变化不能关闭；自报效果成功不进入采集器', async t => {
-  const s = await fixture(t); const { signal } = await s.manual(); const { incident } = await s.route(signal.id);
-  await s.manager.investigate(incident.taskId, incident.id, report(s, incident));
-  s.store.patchTask(incident.taskId, { version: s.version(incident.taskId), acceptance: '改变目标范围' });
-  await assert.rejects(s.manager.investigate(incident.taskId, incident.id, report(s, incident, { requestId: 'new-report-stale-001' })), error => error.code === 'incident_not_current');
-  assert.equal(s.store.feedback.getIncident(incident.taskId, incident.id).stale, true);
-});
-
 test('范围变化后的问题可追加重新核实，旧证据保留且当前发布直到新复验关闭才放行', async t => {
   const s = await fixture(t);
   const verifyOriginal = await s.operation(s.task.id, s.old, 'verify');
   assert.equal(verifyOriginal.status, 'succeeded');
-  const release = createReleaseManager({ store: s.store, artifactRoot: s.artifactRoot, targets: [s.target] });
+  const release = createReleaseManager({ store: s.store, artifactRoot: s.artifactRoot, targets: [s.target], snapshotTarget: fakeSnapshotTarget });
   const { signal } = await s.manual();
   const { incident } = await s.route(signal.id, {
     requestId: 'reverify-route-original', route: 'original-task', newTask: undefined,

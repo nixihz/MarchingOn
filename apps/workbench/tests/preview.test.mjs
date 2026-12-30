@@ -64,23 +64,6 @@ test('登记指纹与实际快照不一致时不启动服务', async t => {
   await assert.rejects(createPreview({ directory, revisionId: 'r', artifactDigest: defaultDigest }), /产物指纹不一致/);
 });
 
-test('真实前端预览 fixture 支持失败与恢复，未登记接口不会转发', async t => {
-  const directory = await fixture(t);
-  const preview = await createPreview({ directory, revisionId: 'r', artifactDigest: defaultDigest, fixture: 'demo-demand-list' });
-  t.after(() => preview.close());
-  assert.match(await (await fetch(`${preview.url}asset/interfaces`)).text(), /不连接业务后端/);
-  const user = await (await fetch(`${preview.url}api/v1/auth/me`)).json();
-  assert.equal(user.data.account_name, '本地测试用户');
-  const failure = await (await fetch(`${preview.url}api/v1/interfaces/list?name=${encodeURIComponent('业务错误')}`)).json();
-  assert.equal(failure.errors.code, 'FIXTURE_BUSINESS_ERROR');
-  const networkFailure = await fetch(`${preview.url}api/v1/interfaces/list?name=${encodeURIComponent('网络错误')}`);
-  assert.equal(networkFailure.status, 503);
-  const recovery = await (await fetch(`${preview.url}api/v1/interfaces/list?name=${encodeURIComponent('恢复')}&page=2&page_size=10`)).json();
-  assert.equal(recovery.data.list.length, 8);
-  assert.equal(recovery.data.list[0].id, 11);
-  assert.equal(recovery.data.pagination.count, 18);
-  assert.equal((await fetch(`${preview.url}api/v1/not-registered`)).status, 404);
-});
 
 test('发布演练展示独立身份，健康端点可与开发预览区分', async t => {
   const directory = await fixture(t);

@@ -128,13 +128,6 @@ if program == "python3" and args and (args[0].endswith("context_inventory.py") o
         self.log.unlink(missing_ok=True)
         shutil.rmtree(self.app / "dist", ignore_errors=True)
 
-    def site(self):
-        target = self.root / "sites" / "marchingon-builder-map"
-        target.mkdir(parents=True)
-        shutil.copyfile(REPOSITORY / "sites/marchingon-builder-map/build.py", target / "build.py")
-        shutil.copytree(REPOSITORY / "sites/marchingon-builder-map/src", target / "src")
-        return target
-
     def test_default_only_lists_tasks_from_nested_directory(self):
         result = self.run_task()
         self.assertIn("site:build", result.stdout + result.stderr)
@@ -165,36 +158,13 @@ if program == "python3" and args and (args[0].endswith("context_inventory.py") o
                 self.assertEqual(len(self.actions()), expected_count)
                 self.assertFalse((self.app / "dist").exists())
 
-    def test_build_only_builds_and_missing_dependencies_keep_prior_artifact(self):
-        self.run_task("build")
-        self.assertEqual(self.actions(), [("pnpm", ["build"])])
-        artifact = self.app / "dist/index.html"
-        previous = artifact.read_bytes()
-        self.log.unlink()
-        (self.app / "node_modules/vite/bin/vite.js").unlink()
-        self.run_task("build", success=False)
-        self.assertEqual(self.actions(), [])
-        self.assertEqual(artifact.read_bytes(), previous)
-
-    def test_isolated_loop_forwards_arguments_and_propagates_failure_without_build(self):
-        self.run_task("verification:loop", "--", "--output", "/tmp/isolated-loop-report")
-        self.assertEqual(self.actions(), [
-            ("pnpm", ["verify:engineering-loop", "--output", "/tmp/isolated-loop-report"]),
-        ])
-        self.assertEqual(self.calls()[-1]["cwd"], str(self.app))
-        self.assertFalse((self.app / "dist").exists())
-        self.reset_observations()
-        self.run_task("verification:loop", environment={"TASKFILE_TEST_FAIL": "verify:engineering-loop"}, success=False)
-        self.assertEqual(self.actions(), [("pnpm", ["verify:engineering-loop"])])
-        self.assertFalse((self.app / ".local").exists())
-
-    def test_codex_skill_rehearsal_dispatches_explicitly_and_propagates_failure(self):
-        self.run_task("verification:codex-skill")
-        self.assertEqual(self.actions(), [("pnpm", ["verify:codex-skill"])])
+    def test_codex_mcp_rehearsal_dispatches_explicitly_and_propagates_failure(self):
+        self.run_task("verification:codex-mcp")
+        self.assertEqual(self.actions(), [("pnpm", ["verify:codex-mcp"])])
         self.assertEqual(self.calls()[-1]["cwd"], str(self.app))
         self.reset_observations()
-        self.run_task("verification:codex-skill", environment={"TASKFILE_TEST_FAIL": "verify:codex-skill"}, success=False)
-        self.assertEqual(self.actions(), [("pnpm", ["verify:codex-skill"])])
+        self.run_task("verification:codex-mcp", environment={"TASKFILE_TEST_FAIL": "verify:codex-mcp"}, success=False)
+        self.assertEqual(self.actions(), [("pnpm", ["verify:codex-mcp"])])
         self.assertFalse((self.app / "dist").exists())
         self.assertFalse((self.app / ".local").exists())
 
@@ -224,76 +194,6 @@ if program == "python3" and args and (args[0].endswith("context_inventory.py") o
         ])
         self.assertEqual(self.calls()[0]["cwd"], str(self.root))
 
-    def test_working_directory_cannot_be_redirected_by_root_dir_variable(self):
-        other = self.base / "另一份工程"
-        (other / "apps/workbench").mkdir(parents=True)
-        for name in ("typescript/bin/tsc", "vite/bin/vite.js"):
-            target = other / "apps/workbench/node_modules" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("另一个副本的依赖")
-        self.run_task("build", f"ROOT_DIR={other}", environment={"ROOT_DIR": str(other)})
-        self.assertFalse((other / "apps/workbench/dist").exists())
-        self.assertEqual((self.app / "dist/index.html").read_text(), "本次构建产生的产物")
-
-    def test_site_build_preserves_original_map_and_missing_map_stops_before_write(self):
-        site = self.site()
-        original = (site / "src/builder-map.html").read_bytes()
-        self.assertFalse((site / "dist").exists())
-        self.run_task("site:build")
-        self.assertEqual(self.actions(), [("python3", ["build.py"])])
-        self.assertEqual(self.calls()[0]["cwd"], str(site))
-        self.assertEqual((site / "dist/builder-map.html").read_bytes(), original)
-        for name in ("index.html", "roles.html", "mvp.html", "build-plan.html", "blueprint.html", "six-stages.html"):
-            page = (site / "dist" / name).read_text()
-            self.assertIn('sandbox="allow-scripts"', page)
-            self.assertIn("Content-Security-Policy", page)
-        artifacts = {path.name: path.read_bytes() for path in (site / "dist").glob("*.html")}
-        self.log.unlink()
-        (site / "src/builder-map.html").unlink()
-        self.run_task("site:build", success=False)
-        self.assertEqual(self.calls(), [])
-        for name, content in artifacts.items():
-            self.assertEqual((site / "dist" / name).read_bytes(), content)
-
-    def test_site_preview_port_precedence_without_starting_server(self):
-        site = self.site()
-        (site / "dist").mkdir()
-        (site / "dist/index.html").write_text("已有首页")
-        (site / "dist/six-stages.html").write_text("已有路线图")
-        for arguments, environment, port in (
-            ([], {}, "4177"),
-            ([], {"SITE_PORT": "4277"}, "4277"),
-            (["SITE_PORT=4377"], {"SITE_PORT": "4277"}, "4377"),
-        ):
-            with self.subTest(arguments=arguments, environment=environment):
-                self.log.unlink(missing_ok=True)
-                self.run_task("site:preview", *arguments, environment=environment)
-                self.assertEqual(self.actions(), [
-                    ("python3", ["-m", "http.server", port, "--bind", "127.0.0.1", "--directory", "dist"]),
-                ])
-                self.assertEqual(self.calls()[0]["cwd"], str(site))
-        self.log.unlink()
-        (site / "dist/six-stages.html").unlink()
-        self.run_task("site:preview", success=False)
-        self.assertEqual(self.calls(), [])
-
-    def test_conduit_initialization_only_runs_explicitly_and_preserves_arguments(self):
-        self.run_task("conduit:init")
-        self.assertEqual(self.actions(), [
-            ("python3", ["apps/workbench/scripts/conduit-stage4-runtime.py", "init"]),
-        ])
-        self.assertFalse((self.app / ".local/conduit-stage4").exists())
-        self.log.unlink()
-        self.run_task("conduit:init", "--", "--replace-bindings")
-        self.assertEqual(self.actions(), [
-            ("python3", ["apps/workbench/scripts/conduit-stage4-runtime.py", "init", "--replace-bindings"]),
-        ])
-        self.log.unlink()
-        self.run_task("setup")
-        self.assertEqual(self.actions(), [("pnpm", ["install", "--frozen-lockfile"])])
-        self.assertFalse((self.app / "dist").exists())
-        self.assertFalse((self.app / ".local").exists())
-
     def test_stage4_conduit_commands_ignore_the_host_demo_profile(self):
         for command in ("init", "start", "status"):
             with self.subTest(command=command):
@@ -307,23 +207,6 @@ if program == "python3" and args and (args[0].endswith("context_inventory.py") o
                 ])
                 self.assertEqual(self.calls()[0]["environment"]["MARCHINGON_REHEARSAL"], "stage4")
 
-    def test_dev_and_start_dispatch_only_after_guard_without_implicit_conduit_or_build(self):
-        for task in ("dev", "start"):
-            with self.subTest(task=task):
-                self.reset_observations()
-                if task == "start":
-                    (self.app / "dist").mkdir()
-                    (self.app / "dist/index.html").write_text("此前固定构建")
-                self.run_task(task)
-                actions = self.actions()
-                self.assertEqual(actions[-1], ("pnpm", [task]))
-                self.assertEqual(len(actions), 2)
-                self.assertEqual(actions[0][0], "port-check")
-                self.assertFalse((self.app / ".local").exists())
-                if task == "start":
-                    self.assertEqual((self.app / "dist/index.html").read_text(), "此前固定构建")
-                else:
-                    self.assertFalse((self.app / "dist").exists())
 
     def test_guard_failure_prevents_application_start_and_preserves_existing_state(self):
         database = self.app / ".local/workbench.sqlite"

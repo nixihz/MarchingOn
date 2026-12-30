@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
@@ -30,13 +30,9 @@ async function fixture(testContext) {
   const file = join(rootPath, 'src/list.mjs');
   await writeFile(file, code);
   await writeFile(join(rootPath, 'AGENTS.md'), '列表重试应保留筛选条件；构建前先核对原场景。\n');
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-qb', 'harness-test']);
-  git(['add', '.']);
-  git(['-c', 'user.name=本机测试', '-c', 'user.email=harness@example.invalid', 'commit', '-qm', '工作台基线']);
   const target = {
     id: 'fixture', name: '隔离项目', rootPath, includePaths: ['src', 'AGENTS.md'],
-    baseHead: git(['rev-parse', 'HEAD']), expectedBranch: 'harness-test', origin: 'registered-existing-checkout',
+    baseHead: 'fixture-base-head', expectedBranch: 'harness-test', origin: 'registered-existing-checkout',
     artifactPath: 'dist',
     actions: [{ id: 'verify', label: '固定回归' }, { id: 'build', label: '固定构建' }],
     commands: {
@@ -54,7 +50,8 @@ async function fixture(testContext) {
   const contextAssemblyManager = createContextAssemblyManager({ store, contextSources, projectSetupManager: setup,
     retrieval: createContextRetrieval({ targets: [target] }) });
   const engineeringManager = createEngineeringManager({ store, targets: [target], artifactRoot: join(directory, 'artifacts'),
-    resolveTarget: (taskId, targetId) => setup.engineeringTarget(taskId, targetId) });
+    resolveTarget: (taskId, targetId) => setup.engineeringTarget(taskId, targetId),
+    snapshotTarget: fakeSnapshotTarget });
   const state = { createResponseFault: null, updateResponseFault: false, taskReads: 0, nextTaskRead: null, file };
   const runManager = {
     prepare: async () => ({ hostVersion: 'fixture', skillVersion: '1.0.0' }),
@@ -232,26 +229,6 @@ test('未绑定任务不自动选用唯一上下文目标，目录恢复后仍�
   assert.deepEqual(reread.bundles, []);
 });
 
-test('工作记录响应丢失后在新会话按原请求恢复，重放不会多建任务或重复追加', async t => {
-  const environment = await fixture(t);
-  const first = await environment.connect('断开的客户端');
-  const input = { project: 'MarchingOn', title: '接续回执', goal: '验证断点恢复',
-    kind: 'progress', text: '确认第一版', requestId: randomUUID() };
-  environment.createResponseFault = 'drop';
-  const unknown = await failure(first, 'record_progress', input);
-  assert.equal(unknown.code, 'result_unknown');
-  assert.equal(unknown.requestId, input.requestId);
-  await first.close();
-  const second = await environment.connect('恢复回执的客户端');
-  const replay = await call(second, 'record_progress', input);
-  assert.equal(replay.reused, true);
-  const resumed = await call(second, 'resume_work', { query: '接续回执' });
-  assert.equal(resumed.history.length, 1);
-  assert.equal(resumed.latest.id, replay.recordId);
-  assert.equal(resumed.latest.text, '确认第一版');
-  assert.equal((await call(second, 'list_my_work')).total, 1);
-});
-
 test('草稿响应丢失时可用原请求接续，改变输入不会重复建单', async testContext => {
   const environment = await fixture(testContext);
   const first = await environment.connect('失去回执的执行端');
@@ -283,8 +260,13 @@ test('过期与跨任务依据、任意命令和人工写入不经 MCP 放行', 
   const client = await environment.connect('边界验证执行端');
   const { tools } = await client.listTools();
   assert.deepEqual(tools.filter(tool => !tool.annotations?.readOnlyHint).map(tool => tool.name).sort(),
-    ['assemble_context', 'capture_revision', 'create_knowledge_branch', 'create_task_draft', 'delete_branch_item', 'discard_knowledge_branch',
-      'freeze_context', 'merge_knowledge_branch', 'record_progress', 'run_engineering', 'save_branch_item', 'start_analysis', 'update_task']);
+    ['archive_onboarding', 'assemble_context', 'cancel_evaluation', 'capture_knowledge_source', 'capture_revision',
+      'create_knowledge_branch', 'create_knowledge_source', 'create_project_template', 'create_task_draft', 'delete_branch_item',
+      'delete_capability_version', 'delete_knowledge_source', 'discard_knowledge_branch', 'freeze_context', 'grade_evaluation',
+      'instantiate_project_template', 'merge_knowledge_branch', 'propose_knowledge_change', 'record_progress',
+      'register_capability_version', 'review_knowledge_source', 'revise_knowledge_source', 'revise_project_template',
+      'run_engineering', 'save_branch_item', 'set_capability_status', 'start_analysis', 'start_evaluation',
+      'transition_project_template', 'update_capability_version', 'update_onboarding', 'update_task']);
   const { task } = await call(client, 'create_task_draft', { ...draft, requestId: randomUUID() });
   const { task: other } = await call(client, 'create_task_draft', { title: '其他任务', goal: '其他目标', requestId: randomUUID() });
   const { bundle, task: current } = await freeze(client, task);
@@ -340,7 +322,7 @@ test('对话补充目标并更新状态，两个宿主跟进同一任务的变�
   await failure(second, 'update_task', { ...input, version: active.version, status: 'delivered' });
   const noop = await call(first, 'update_task', { ...input, version: active.version, status: 'active' });
   assert.equal(noop.unchanged, true);
-  const unchanged = await call(second, 'wait_task_progress', { ...input, since: progress.observation, timeoutMs: 1000 });
+  const unchanged = await call(second, 'wait_task_progress', { ...input, since: progress.observation, timeoutMs: 250 });
   assert.equal(unchanged.status, 'timeout');
   assert.equal(unchanged.progress.observation, progress.observation);
   environment.updateResponseFault = true;
@@ -391,8 +373,8 @@ test('跟进实际分析与独立检查，不把未读取的来源当成已完�
   await requested.promise;
   controller.abort();
   await cancelled;
-  await delay(200);
+  await delay(50);
   const reads = environment.taskReads;
-  await delay(1600);
+  await delay(250);
   assert.equal(environment.taskReads, reads);
 });

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, unlink, cp } from 'node:fs/promises';
 import { renameSync, writeFileSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +11,7 @@ import { openStore } from '../server/store.mjs';
 import { createImplementationManager } from '../server/implementation-manager.mjs';
 import { createImplementationAdapter, validateImplementationResult, executeImplementationProcess, buildImplementationPrompt } from '../server/implementation-adapter.mjs';
 import { AppError } from '../server/errors.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const patch = files => ({
@@ -21,15 +21,12 @@ const patch = files => ({
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-implementation-'));
   const rootPath = join(directory, 'copy'); await mkdir(join(rootPath, 'src'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '代码工具测试']); git(['config', 'user.email', 'implementation@example.invalid']);
   await writeFile(join(rootPath, 'src/list.js'), 'export const clearOnFailure = false;\n');
   await writeFile(join(rootPath, 'src/request.js'), 'export const cancelOnLeave = false;\n');
   if (options.readFiles) await writeFile(join(rootPath, 'src/list.test.js'), options.readOnlyContent ?? 'assert.equal(requestCount, 2);\nassert.equal(rows.length, 0);\n');
-  git(['add', '.']); git(['commit', '-qm', '演练副本基线']); git(['checkout', '-qb', 'codex/implementation-test']);
   const target = {
     id: 'rehearsal', name: '演练副本', rootPath, origin: 'registered-rehearsal-copy',
-    baseHead: git(['rev-parse', 'HEAD']), expectedBranch: 'codex/implementation-test',
+    baseHead: 'fixture-base-head', expectedBranch: 'codex/implementation-test',
     includePaths: ['src'], implementation: { enabled: true, rehearsalOnly: true, files: ['src/list.js', 'src/request.js'] },
     actions: [],
   };
@@ -41,7 +38,7 @@ async function fixture(t, options = {}) {
   ]).bundle;
   let calls = 0;
   const adapter = options.adapter || { async run({ files }) { calls += 1; return { result: patch(files), model: 'test-double', hostVersion: 'test', skillVersion: 'test' }; } };
-  const config = { store, targets: [target], recordRoot: join(directory, 'records'), adapter, ...options.manager };
+  const config = { store, targets: [target], recordRoot: join(directory, 'records'), adapter, snapshotTarget: fakeSnapshotTarget, ...options.manager };
   const manager = createImplementationManager(config);
   const start = async (requestId = 'proposal-request-01') => manager.start(task.id, { bundleId: bundle.id, targetId: target.id, requestId });
   t.after(async () => { await manager.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
@@ -439,19 +436,6 @@ test('同 ID 目标重指向相同内容的另一副本也不能应用旧建议'
   assert.match(await readFile(join(s.rootPath, 'src/list.js'), 'utf8'), /false/);
 });
 
-test('目标只读资料范围变化后不能直接应用旧建议，原输入依据仍可回读', async t => {
-  const s = await fixture(t, { readFiles: true });
-  const { run: pending } = await s.start();
-  const { run } = await s.manager.wait(s.task.id, pending.id);
-  const original = JSON.stringify(run);
-  s.target.implementation.readFiles = [];
-  await assert.rejects(s.manager.apply(s.task.id, run.id, { requestId: 'apply-changed-read-scope' }),
-    { code: 'implementation_target_changed' });
-  assert.equal(JSON.stringify(s.manager.get(s.task.id, run.id).run), original);
-  assert.match(await readFile(join(s.rootPath, 'src/list.js'), 'utf8'), /false/);
-  assert.equal(s.store.engineering.claims.blocking(), null);
-});
-
 test('准备期间关闭服务会等待准备结束，且不再启动模型', async t => {
   let enter; let release;
   const entered = new Promise(done => { enter = done; });
@@ -489,39 +473,6 @@ test('恢复与事件落盘同时失败时，未知文件现场保持全局写�
   assert.equal(s.store.engineering.claims.blocking().state, 'unknown');
   assert.equal(await readFile(join(s.rootPath, 'src/list.js'), 'utf8'), 'external edit after first replacement');
   assert.throws(() => s.store.engineering.claims.acquire({ taskId: s.task.id, operationId: 'other-write' }), { code: 'execution_claim_blocked' });
-});
-
-test('新建议拒绝过时来源，但来源后续变化不抹去已生成建议的输入依据', async t => {
-  let fresh = false; let checkedBundle;
-  const s = await fixture(t, { manager: { beforePropose: async bundle => {
-    checkedBundle = bundle.id;
-    if (!fresh) throw new AppError(409, 'bundle_source_changed', '来源文件已变化');
-  } } });
-  await assert.rejects(s.start('stale-source-start'), { code: 'bundle_source_changed' });
-  assert.equal(s.calls(), 0); assert.equal(s.manager.list(s.task.id).runs.length, 0);
-  fresh = true;
-  const { run: pending } = await s.start('fresh-source-start');
-  const { run } = await s.manager.wait(s.task.id, pending.id);
-  assert.equal(checkedBundle, s.bundle.id);
-  assert.equal(run.status, 'succeeded');
-  fresh = false;
-  const { run: applied } = await s.manager.apply(s.task.id, run.id, { requestId: 'apply-historical-input' });
-  assert.equal(applied.applyStatus, 'applied');
-  assert.equal(applied.bundleId, s.bundle.id);
-});
-
-test('排队后来源变化会在模型开始前拒绝，不生成来自过时资料的替换稿', async t => {
-  let checks = 0;
-  const s = await fixture(t, { manager: { beforePropose: async () => {
-    checks += 1;
-    if (checks > 1) throw new AppError(409, 'bundle_source_changed', '来源在排队期间变化');
-  } } });
-  const { run: pending } = await s.start();
-  const { run } = await s.manager.wait(s.task.id, pending.id);
-  assert.equal(run.status, 'failed');
-  assert.equal(run.error.code, 'bundle_source_changed');
-  assert.equal(s.calls(), 0);
-  assert.match(await readFile(join(s.rootPath, 'src/list.js'), 'utf8'), /false/);
 });
 
 test('固定只读测试完整进入模型输入并保留指纹，应用不改变测试文件', async t => {

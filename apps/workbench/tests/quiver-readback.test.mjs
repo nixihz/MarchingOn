@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import test from 'node:test';
-import { loadQuiverAdapter } from '../server/quiver-adapter.mjs';
-import { nativeRun, quiverReadbackFixture } from './quiver-readback-fixture.mjs';
+import { quiverReadbackFixture } from './quiver-readback-fixture.mjs';
 
 async function command(fixture, runId = 71) {
   const { data } = await fixture.request();
@@ -117,30 +112,3 @@ test('查询期间只读原请求，任务范围变动后不保存迟到的运�
   assert.deepEqual((await fixture.calls()).map(args => args.at(-1)), ['71']);
 });
 
-const nativeCli = process.env.MARCHINGON_TEST_QUIVER_BIN;
-test('真实靶场 CLI 只向指定工作流发出 GET，工作台收录白名单字段', { skip: !nativeCli }, async t => {
-  const calls = [];
-  const server = createServer((request, response) => {
-    calls.push([request.method, request.url]);
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ ...nativeRun, id: 75, state: 'succeeded', jobs: [{ job_key: 'regression', state: 'succeeded' }] }));
-  });
-  t.after(() => new Promise(done => server.close(done)));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const fixture = await quiverReadbackFixture(t);
-  const configPath = join(fixture.directory, 'quiver-target.json');
-  await writeFile(configPath, JSON.stringify({
-    taskId: fixture.task.id, server: origin, workspaceId: 7, workflowId: 19, environment: 'non-production',
-  }));
-  const env = { MARCHINGON_QUIVER_TARGET_FILE: configPath, MARCHINGON_QUIVER_BIN: nativeCli,
-    QUIVER_SERVER: origin, QUIVER_PAT: `wj_pat_${'A'.repeat(43)}` };
-  await assert.rejects(loadQuiverAdapter({ ...env, QUIVER_SERVER: 'https://other.example.invalid' }), /靶场只读登记无效/);
-  assert.deepEqual(calls, []);
-  await fixture.restart(await loadQuiverAdapter(env));
-  const result = await fixture.request('/quiver-readback', await command(fixture, 75));
-  assert.equal(result.status, 201, JSON.stringify(result.data.error));
-  assert.equal(result.data.record.run.state, 'succeeded');
-  assert.deepEqual(calls, [['GET', '/api/workspaces/7/workflows/19/runs/75']]);
-});

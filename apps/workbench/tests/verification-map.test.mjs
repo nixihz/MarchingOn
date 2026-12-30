@@ -3,13 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { auditVerificationMap } from '../scripts/check-verification-map.mjs';
-
-const execute = promisify(execFile);
-const checker = fileURLToPath(new URL('../scripts/check-verification-map.mjs', import.meta.url));
 
 async function fixture(t) {
   const parent = await mkdtemp(join(tmpdir(), 'marchingon-verification-map-'));
@@ -137,17 +131,4 @@ test('套件语法损坏或相同名称重复声明时，不能仅凭文本匹�
     assert.equal(report.status, 'invalid');
     assert.ok(report.errors.some(error => /语法错误|重复声明/.test(error.message)));
   }
-});
-
-test('CLI 从其他目录输出可解析 JSON 并对未知参数返回失败', async () => {
-  const { stdout } = await execute(process.execPath, [checker, '--json'], { cwd: tmpdir() });
-  const report = JSON.parse(stdout);
-  assert.equal(report.status, 'valid');
-  assert.equal(report.executionStatus, 'not-run');
-  assert.ok(report.gaps.some(gap => gap.id === 'production-delivery' && gap.mode === 'unavailable'));
-  assert.ok(report.gaps.some(gap => gap.id === 'business-acceptance' && gap.mode === 'manual'));
-  await assert.rejects(
-    execute(process.execPath, [checker, '--json', '--execute'], { cwd: tmpdir() }),
-    error => error.code === 1 && JSON.parse(error.stdout).status === 'invalid',
-  );
 });

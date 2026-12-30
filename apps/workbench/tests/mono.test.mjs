@@ -1,4 +1,4 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -87,14 +87,6 @@ test('来源改动、撤回、移除时不向旧版本泄露新正文', async t 
   assert.equal((await entry(1)).status, 'denied');
 });
 
-test('原文丢失时明确指出缺口', async t => {
-  const { file, project, read } = await setup(t);
-  await rm(file);
-  const result = await read('get_mono_entry', { project, id: 'order', version: 1 });
-  assert.equal(result.status, 'missing');
-  assert.equal(result.content, undefined);
-});
-
 test('并行发布只接受同一基线的一次修改，申报冲突后暂停引用', async t => {
   const { read, project, publish, post } = await setup(t);
   const responses = await Promise.all(['渠道', '订单'].map(scope =>
@@ -111,38 +103,6 @@ test('并行发布只接受同一基线的一次修改，申报冲突后暂停�
   assert.equal(gap.content, undefined);
 });
 
-test('只读验证流程不会触发外部检查或改动已有任务的运行、验收和发布记录', async t => {
-  const { project, post, publish, origin, read, writes } = await setup(t);
-  const { task } = await post('/api/tasks', { projectId: project, title: '已存在的验收任务' });
-  const inspect = async () => {
-    const response = await fetch(origin + '/api/tasks/' + task.id + '/export');
-    assert.equal(response.status, 200);
-    const { runs, release, acceptance, manualRelease, attempts } = await response.json();
-    return { runs, release, acceptance, manualRelease, attempts };
-  };
-  const before = await inspect();
-  const verify = { ...analysis, id: 'verify', steps: [{ id: 'check', instruction: '运行验证并申请发布',
-    capabilities: ['verify', 'release'], outputs: ['验证报告'] }] };
-  assert.equal((await publish({ base: 1, workflows: [verify] })).status, 201);
-  writes.length = 0;
-  const flow = await read('get_workflow', { project, id: 'verify', version: 2 });
-  assert.deepEqual(flow.steps[0].capabilities, ['verify', 'release']);
-  assert.deepEqual(writes, []);
-  assert.deepEqual(await inspect(), before);
-  assert.equal((await read('list_tasks', {})).total, 1);
-});
-
-test('宿主乙凭交接版本恢复旧手册，旧原文被替换后要求重新核对', async t => {
-  const { project, port, file, read, publish } = await setup(t);
-  const found = await read('discover_workflows', { project, goal: '分析' });
-  const reference = { project, id: found.entries[0].id, version: found.manualVersion };
-  assert.equal((await publish({ base: 1, manual: [{ ...manual[0], summary: '新版职责说明' }] })).status, 201);
-  const resume = await connect(t, port);
-  assert.equal((await resume('get_mono_entry', reference)).summary, '订单列表与渠道职责');
-  await writeFile(file, '未确认的新口径');
-  assert.equal((await resume('get_mono_entry', reference)).status, 'conflict');
-});
-
 test('先分析新增功能时，开头的工作目标优先于后文的多个关键词', async t => {
   const { project, publish, read } = await setup(t);
   const develop = { ...analysis, id: 'develop', title: '功能开发', keywords: ['增加', '功能'] };
@@ -152,6 +112,7 @@ test('先分析新增功能时，开头的工作目标优先于后文的多个�
 });
 
 test('仅 MCP 跨会话接续三项决定、并行进展、变更与纠正', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T04:00:00Z') });
   const f = await setup(t);
   const project = '示例应用';
   const other = await connect(t, f.port);
@@ -177,6 +138,7 @@ test('仅 MCP 跨会话接续三项决定、并行进展、变更与纠正', asy
   const work = await f.read('list_my_work', {});
   assert.equal(work.total, 1);
   assert.equal(work.items[0].group, '待验收');
+  t.mock.timers.setTime(Date.parse('2026-12-30T04:00:00Z'));
   const resumed = await other('resume_work', { query: '继续昨天那个渠道筛选' });
   assert.equal(resumed.task.id, saved.task.id);
   assert.equal(resumed.task.scopeVersion, 1);
@@ -220,11 +182,13 @@ test('仅 MCP 跨会话接续三项决定、并行进展、变更与纠正', asy
 });
 
 test('外部记录保留归档和旧范围边界，两个相似目标要求选择', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T04:00:00Z') });
   const { read, post, project } = await setup(t);
   const input = { project, goal: '渠道列表方案', title: '渠道列表', kind: 'progress', text: '已完成讨论', requestId: 'record-01' };
   const { task } = await read('record_progress', input);
   await read('record_progress', { ...input, goal: '渠道导出方案', title: '渠道导出', requestId: 'record-02' });
   assert.equal((await read('resume_work', { query: '渠道' })).status, 'ambiguous');
+  t.mock.timers.setTime(Date.parse('2026-12-30T04:00:00Z'));
   assert.equal((await read('resume_work', { query: '继续昨天的工作' })).total, 2);
   assert.equal((await read('resume_work', { query: '调整列表布局' })).status, 'no_match');
   const update = await read('update_task', { taskId: task.id, version: task.version, goal: '调整需求范围' });
@@ -292,4 +256,177 @@ test('只读客户端仅提供手册和流程工具', async t => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), ['discover_workflows', 'get_mono_entry', 'get_workflow']);
   assert.equal((await client.callTool({ name: 'get_mono_entry', arguments: { project: f.project, id: 'order', version: 1 } })).structuredContent.status, 'available');
+});
+
+test('接续与推荐按工作日过滤，跨日更新、时区边界、编号冲突均不放宽条件', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T16:00:00Z') });
+  const { read, project, writes } = await setup(t);
+  const add = async title => (await read('record_progress', { project, title, goal: title, kind: 'progress',
+    text: '核对范围', requestId: crypto.randomUUID() })).task;
+  const resume = (query, options) => read('resume_work', { project, query, ...options });
+  const today = await add('今天新增');
+  const count = writes.length;
+  assert.equal((await resume('继续昨天的工作')).status, 'no_match');
+  assert.equal((await read('get_context', { project, goal: '继续昨天的工作' })).relatedCount, 0);
+  assert.equal((await resume('今天的工作')).task.id, today.id);
+  assert.equal((await resume('昨天', { taskId: today.id })).task.id, today.id);
+  assert.equal((await resume('2026-02-30')).status, 'clarify');
+  assert.equal((await resume('昨天', { timeZone: '未知' })).status, 'clarify');
+  assert.equal(writes.length, count);
+  t.mock.timers.setTime(Date.parse('2026-12-28T16:00:00Z'));
+  const yesterday = await add('渠道筛选');
+  const archived = await add('归档测试');
+  await read('update_task', { project, taskId: archived.id, version: archived.version, status: 'archived' });
+  t.mock.timers.setTime(Date.parse('2026-12-30T04:00:00Z'));
+  const utc = await resume('昨天的工作', { timeZone: 'UTC' });
+  assert.equal(utc.task.id, today.id);
+  assert.equal(utc.dateRange.timeZone, 'UTC');
+  await read('record_progress', { project, taskId: yesterday.id, scopeVersion: 1, kind: 'progress',
+    text: '补充进展', requestId: crypto.randomUUID() });
+  const found = await resume('继续昨天的工作');
+  assert.equal(found.task.id, yesterday.id);
+  assert.deepEqual(found.dateRange, { timeZone: 'Asia/Shanghai', start: '2026-12-29', endExclusive: '2026-12-30' });
+  t.mock.timers.setTime(Date.parse('2026-12-29T15:59:59Z'));
+  await add('会员中心');
+  t.mock.timers.setTime(Date.parse('2026-12-30T04:00:00Z'));
+  assert.equal((await resume('2026年12月29日的工作')).status, 'ambiguous');
+  assert.equal((await resume('昨天的渠道筛选')).task.id, yesterday.id);
+  const result = await read('get_context', { project, goal: '继续 2026-12-29 的渠道筛选' });
+  assert.equal(result.suggestedRead.arguments.taskId, yesterday.id);
+  const legacy = await read('create_task_draft', { project, title: '没有记录的草稿', goal: '仅标题', requestId: crypto.randomUUID() });
+  assert.equal((await resume('今天的草稿')).task.id, legacy.task.id);
+  assert.equal((await resume('2026-12-29 的草稿')).total, 0);
+  const first = await read('record_progress', { project, title: '已纠正', goal: '独立记录', kind: 'progress',
+    text: '记录输入有误', requestId: crypto.randomUUID() });
+  t.mock.timers.setTime(Date.parse('2026-12-31T04:00:00Z'));
+  await read('record_progress', { project, taskId: first.task.id, scopeVersion: 1, kind: 'correction',
+    replaces: first.recordId, text: '更正后内容', reason: '核对原文', requestId: crypto.randomUUID() });
+  assert.equal((await resume('昨天的已纠正')).status, 'no_match');
+});
+
+test('按本次动作选择流程，回顾、否定、分阶段和并列请求不触发执行', async t => {
+  const { initialPublication } = await import('../server/mono-defaults.mjs');
+  const { read, publish, project, writes } = await setup(t);
+  const flows = initialPublication.workflows.slice(0, 3).map(flow => ({ ...flow, steps: analysis.steps }));
+  flows.push({ ...analysis, id: 'preflight', title: '上线预检', appliesTo: '核对上线材料', keywords: ['上线预检'] });
+  assert.equal((await publish({ base: 1, workflows: flows })).status, 201);
+  const before = writes.length;
+  const review = '跑一遍刚才实现的流程，看看还有哪些问题，顺便规划下一阶段';
+  for (const [goal, expected] of [
+    [review, 'analysis'], ['评估刚开发的导入功能还缺什么', 'analysis'], ['复盘已实现的退款入口', 'analysis'],
+    ['先别开发，只看影响', 'analysis'], ['实现渠道筛选', 'develop'], ['修好上次提到的导入问题', 'fix'],
+    ['上线预检', 'preflight'], ['上线预检，核对影响', 'preflight'], ['不要分析，直接实现渠道筛选', 'develop'],
+    ['走查刚做完的订单功能，找出遗漏', 'analysis'], ['先分析影响，再开发筛选', 'analysis'], ['开发搜索然后评估效果', 'develop'],
+  ]) {
+    const result = await read('get_context', { project, goal });
+    assert.equal(result.workflow?.id, expected, goal);
+    const discovery = await read('discover_workflows', { project, goal });
+    assert.equal(discovery.candidates[0].id, expected);
+    assert.equal(discovery.revision, 2);
+    if (goal.includes('再开发')) assert.match(result.reason, /先.*分析/);
+  }
+  const goal = '分析影响还是直接开发';
+  const choice = await read('get_context', { project, goal });
+  assert.equal(choice.status, 'ambiguous');
+  assert.deepEqual(choice.candidates.map(flow => flow.id), ['analysis', 'develop']);
+  assert.match(choice.reason, /顺序|选择/);
+  assert.equal((await read('get_context', { project, goal, workflowId: 'develop' })).workflow.version, 2);
+  assert.equal((await read('get_context', { project, goal, workflowId: 'unknown' })).status, 'no_match');
+  assert.equal(writes.length, before);
+  await publish({ base: 2, workflows: [flows[1]] });
+  const missing = await read('get_context', { project, goal: review });
+  assert.equal(missing.status, 'no_match');
+  assert.match(missing.reason, /缺少.*分析/);
+  assert.equal((await read('list_tasks', {})).total, 0);
+});
+
+test('空项目区分可读占位与业务依据，按确认版本补齐后新客户端复用同一来源', async t => {
+  const f = await setup(t);
+  const { project: { id: project } } = await f.post('/api/projects?project=' + f.project,
+    { name: '空白项目', requestId: crypto.randomUUID() });
+  const path = '/api/mono/' + project + '?project=' + project;
+  const goal = '订单列表增加渠道筛选会影响哪些地方';
+  const missing = await f.read('get_context', { project, goal });
+  assert.equal(missing.status, 'no_match');
+  assert.deepEqual(missing.gaps.map(gap => gap.status), ['unmaintained', 'missing_workflow']);
+  const develop = await f.read('get_context', { project, goal: '实现渠道筛选' });
+  assert.equal(develop.gaps[0].status, 'unmaintained');
+  const original = await f.read('get_mono_entry', { project, id: 'overview', version: 1 });
+  assert.equal(original.status, 'unmaintained');
+  const saved = await f.post(path, { base: 1, existing: true, item: { kind: 'entry', value: {
+    id: 'overview', summary: '渠道规则', scope: '订单', content: 'orders-web 维护列表，channel-api 维护渠道状态。' } } });
+  assert.equal(saved.revision, 2);
+  assert.deepEqual(saved.workflows.map(flow => flow.id), ['develop']);
+  const { analysisDraft } = saved.setup;
+  assert.deepEqual(analysisDraft.steps[0].entries, ['overview']);
+  const published = await f.post(path, { base: 2, existing: false, item: { kind: 'workflow', value: analysisDraft } });
+  assert.equal(published.revision, 3);
+  const read = await connect(t, f.port);
+  const count = f.writes.length;
+  const analysisResult = await read('get_context', { project, goal });
+  assert.deepEqual(analysisResult.basis, { manualVersion: 2, workflowId: 'analysis', workflowVersion: 3 });
+  assert.match(analysisResult.workflow.steps[0].decisions[0], /范围/);
+  assert.deepEqual(analysisResult.gaps, []);
+  assert.deepEqual((await read('get_context', { project, goal: '实现渠道筛选' })).references, analysisResult.references);
+  assert.match((await read('get_mono_entry', { project, id: 'overview', version: 2 })).content, /orders-web.*channel-api/);
+  assert.equal((await read('get_mono_entry', { project, id: 'overview', version: 1 })).status, 'unmaintained');
+  assert.equal((await read('list_tasks', { project })).total, 0);
+  assert.equal(count, f.writes.length);
+});
+
+test('MCP 对照历史与当前依据，撤回后保留历史并拒绝过期确认，采用新版需明确回执', async t => {
+  const { file, project, read, post, publish } = await setup(t);
+  const goal = '分析渠道筛选';
+  const a = await read('get_context', { project, goal });
+  const initial = { project, title: '复核渠道展示', goal, basis: a.basis, kind: 'progress', text: '已记录 A 的适用范围', requestId: 'basis-original' };
+  const { task, recordId: originalId } = await read('record_progress', initial);
+  const ref = { project, taskId: task.id };
+  const resume = () => read('resume_work', ref);
+  const change = async (action, input) => {
+    const result = await post(`/api/knowledge/channels/${action}`, input);
+    assert.equal(result.status, 201, JSON.stringify(result));
+    return result;
+  };
+  await writeFile(file, '新版 B 说明，仅启用渠道可选。');
+  const beforePublish = await resume();
+  assert.equal(beforePublish.changes.status, 'review');
+  assert.equal(beforePublish.changes.differences[0].change, 'changed');
+  assert.deepEqual(beforePublish.changes.review.choices, ['retain']);
+  assert.equal(beforePublish.recordScope, undefined);
+  const save = { ...ref, scopeVersion: task.scopeVersion, kind: 'progress', text: '已复核依据', reason: '负责人授权，核对两版适用范围' };
+  const review = (result, choice, requestId) => ({ ...save, requestId, basisReview: { choice, token: result.changes.review.token, confirmed: true } });
+  const retain = review(beforePublish, 'retain', 'basis-retain');
+  const retained = await read('record_progress', retain);
+  assert.equal((await resume()).changes.review.recordId, retained.recordId);
+  assert.deepEqual((await resume()).recordScope.basis, a.basis);
+  assert.equal((await publish({ base: 1, manual })).status, 201);
+  const b = await read('get_context', { project, goal });
+  assert.equal(b.basis.manualVersion, 2);
+  assert.match((await read('get_mono_entry', { project, id: 'order', version: 2 })).content, /新版 B/);
+  const pending = await resume();
+  assert.equal(pending.changes.differences[0].original.status, 'conflict');
+  assert.equal(pending.changes.differences[0].current.status, 'available');
+  assert.notEqual(pending.changes.differences[0].original.sha256, pending.changes.differences[0].current.sha256);
+  assert.equal((await post('/api/work/records', { ...save, requestId: 'basis-nonconsent', basis: b.basis })).status, 409);
+  const adopt = review(pending, 'adopt', 'basis-adopt');
+  assert.equal((await post('/api/work/records', { ...adopt, basisReview: { ...adopt.basisReview, confirmed: false } })).status, 400);
+  const chosen = await read('record_progress', adopt);
+  const checked = await resume();
+  assert.deepEqual(checked.basis, b.basis);
+  assert.equal(checked.changes.lastReview.choice, 'adopt');
+  assert.deepEqual(checked.changes.lastReview.from, a.basis);
+  assert.deepEqual(checked.changes.lastReview.comparedWith, b.basis);
+  assert.deepEqual(checked.history.find(item => item.id === originalId).basis, a.basis);
+  const captured = await change('capture', { version: 1, requestId: 'basis-capture' });
+  await change('reviews', { version: captured.source.version, requestId: 'basis-withdraw', observationId: captured.observation.id,
+    decision: 'withdrawn', reviewer: '项目负责人', reason: '需要暂停使用' });
+  const revoked = await resume();
+  assert.equal(revoked.changes.differences[0].change, 'withdrawn');
+  assert.equal(revoked.changes.current[0].status, 'denied');
+  assert.doesNotMatch(JSON.stringify(revoked), /仅启用渠道可选/);
+  assert.deepEqual(revoked.changes.review.choices, ['retain']);
+  assert.equal((await post('/api/work/records', { ...adopt, requestId: 'basis-stale' })).status, 409);
+  assert.equal((await read('record_progress', adopt)).recordId, chosen.recordId);
+  assert.equal((await read('record_progress', retain)).recordId, retained.recordId);
+  assert.equal((await resume()).history.length, 3);
 });

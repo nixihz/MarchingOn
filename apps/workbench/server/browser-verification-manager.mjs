@@ -53,6 +53,7 @@ function evidenceUse(report, ownership) {
 
 export async function createBrowserVerificationManager({
   store, engineeringManager, targets = defaultEngineeringTargets(), reportRoot, chromium = null, beforeAction = null,
+  snapshotTarget = snapshotEngineeringTarget,
 } = {}) {
   if (!store || !engineeringManager || !isAbsolute(reportRoot || '')) throw new TypeError('浏览器验证需要持久目录与工程管理器。');
   await mkdir(reportRoot, { recursive: true, mode: 0o700 });
@@ -153,7 +154,7 @@ export async function createBrowserVerificationManager({
       throw new AppError(409, 'scenario_unavailable', '登记目标不支持此固定浏览器场景。');
     }
     if (beforeAction) await beforeAction({ taskId, targetId: revision.targetId, kind: 'engineering', actionId: 'browser.verify' });
-    const snapshot = await snapshotEngineeringTarget(target);
+    const snapshot = await snapshotTarget(target);
     if (snapshot.digest !== revision.digest) throw new AppError(409, 'source_changed', '源码已偏离当前成果，尚未运行浏览器验证。');
     const builds = data.operations.filter(item => item.actionId === 'build' && item.revisionId === revision.id
       && item.status === 'succeeded' && !item.stale && item.result?.artifactDigest);

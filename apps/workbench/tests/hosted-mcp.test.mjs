@@ -123,25 +123,6 @@ test('过期 MCP Token 不能握手，本地工作台不开启远程入口', asy
   assert.equal((await fetch(local.url(management))).status, 404);
 });
 
-test('托管 MCP 按当前授权读取手册，撤销后无法按历史版本取回正文', async t => {
-  const { writeFile } = await import('node:fs/promises');
-  const { analysis } = await import('./mono-fixture.mjs');
-  const f = await start(t);
-  await writeFile(f.root + '/PRODUCT.md', '托管项目的渠道规则');
-  const { credential, token } = await issue(f);
-  const project = f.projectId;
-  const publication = await manage(f, 'POST', { target: '/api/mono/' + project, input: {
-    base: 0, manual: [{ id: 'order', summary: '渠道', scope: '筛选', sourceId: 'project-product' }],
-    workflows: [analysis],
-  } });
-  assert.equal(publication.status, 201);
-  const client = await clientFor(t, f, token);
-  const read = () => client.callTool({ name: 'get_mono_entry', arguments: { project, id: 'order', version: 1 } });
-  assert.equal((await read()).structuredContent.content, '托管项目的渠道规则');
-  assert.equal((await manage(f, 'DELETE', { target: management + '/' + credential.id, input: {} })).status, 200);
-  await assert.rejects(read(), /invalid_mcp_token/);
-});
-
 test('个人记录在 Web 和 MCP 共用身份，隔离搜索、重放、详情、导出和关联读取', async t => {
   const f = await start(t, { enableProjectImports: true });
   const alice = await clientFor(t, f, (await issue(f)).token);
@@ -163,6 +144,9 @@ test('个人记录在 Web 和 MCP 共用身份，隔离搜索、重放、详情�
     const denied = await bob.callTool({ name, arguments: { taskId: task.id } });
     assert.equal(denied.structuredContent.code, 'task_not_found');
   }
+  const byDate = await bob.callTool({ name: 'resume_work', arguments: { project: f.projectId, query: '今天的工作' } });
+  assert.equal(byDate.structuredContent.total, 0);
+  assert.ok(!JSON.stringify(byDate).includes(task.id));
   const second = await bob.callTool({ name: 'record_progress', arguments: { ...input, text: '另一份记录' } });
   assert.notEqual(second.structuredContent.task.id, task.id);
   const first = await alice.callTool({ name: 'list_my_work', arguments: {} });

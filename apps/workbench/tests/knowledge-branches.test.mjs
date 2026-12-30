@@ -13,8 +13,8 @@ const save = (detail, value, existing = false, kind = 'entry') => ({ action: 'sa
 const merge = detail => ({ action: 'merge', ...ref(detail), mainRevision: detail.mainRevision,
   confirmed: true, evidence: '已核对 orders-web !23 和 orders-api !38 均已合并', resolutions: [] });
 
-async function setup(t) {
-  const f = await start(t, { enableProjectImports: true, accessConfig: { issuer, bootstrapOwner: 'ops', groups: [
+async function setup(t, enableRootKnowledge = false) {
+  const f = await start(t, { enableProjectImports: true, enableRootKnowledge, accessConfig: { issuer, bootstrapOwner: 'ops', groups: [
     { id: 'ops', name: '管理组', claim: 'fixture-group' }, { id: 'dev', name: '研发组', claim: 'engineering' },
   ] } });
   const projectId = f.projectId;
@@ -179,4 +179,78 @@ test('项目分库隔离分支；只读成员不能写入、合并或放弃', as
     await request(path, data, 403, projectId, viewer);
   }
   assert.equal((await main()).revision, 1);
+});
+
+test('共享资料影响两个流程，成员仅能报告公开缺口，私有分支复核并确认后才发布新版', async t => {
+  const { request, projectId, mono, main, post, read, path } = await setup(t, true);
+  const doc = '/api/knowledge';
+  const title = '渠道规则';
+  const a = (await request(doc, { title, content: 'A 原文只保留历史渠道编号。', requestId: randomUUID() })).observation;
+  const source = `${doc}/${a.sourceId}`;
+  const approve = (observation, version = observation.sourceVersion) => request(`${source}/reviews`, {
+    version, observationId: observation.id, requestId: randomUUID(), decision: 'approved', reason: '核对项目规则',
+    reviewer: '项目维护者', maintainer: '渠道负责人', expiresAt: new Date(Date.now() + 86400000).toISOString(),
+  });
+  const reviewedA = await approve(a);
+  const flow = { ...analysis, id: 'develop', title: '功能开发', steps: [{ ...analysis.steps[0], id: 'build' }] };
+  const entryA = { id: 'order', summary: '渠道规则 A', scope: '历史订单', sourceId: a.sourceId };
+  await request(mono, { base: 1, manual: [entryA], workflows: [analysis, flow] });
+  const originalBasis = { manualVersion: 2, workflowId: analysis.id, workflowVersion: 2 };
+  const { task } = await request('/api/work/records', { project: projectId, title: '仅本人可见的渠道范围', goal: '分析渠道历史',
+    kind: 'progress', text: '已按 A 核对历史订单', basis: originalBasis, requestId: randomUUID() }, 200);
+  const member = { sub: 'hosted-user:e359019c-f108-5628-baa3-fa883bfe4b72', groups: ['engineering'] };
+  const access = (version, role) => request('/api/project-access', { projectId, version, role, groupId: 'dev', requestId: randomUUID() }, 200);
+  await access(1, 'Member');
+  const readAsMember = (url, expected = 200) => request(url, undefined, expected, projectId, member);
+  const revise = (version, content) => request(`${source}/revise`, { version, title, content, requestId: randomUUID() });
+  const intermediate = (await revise(reviewedA.source.version, '评审中的 B 草稿。')).observation;
+  const b = (await revise(intermediate.sourceVersion, 'B 正式原文补充启用渠道筛选。')).observation;
+  const staleReview = await request(`${source}/reviews`, { version: b.sourceVersion, observationId: intermediate.id,
+    requestId: randomUUID(), decision: 'needs-update', reviewer: '项目维护者', reason: '核对旧采集' }, 409);
+  assert.equal(staleReview.error.code, 'knowledge_source_changed');
+  const discover = "/api/mono/discover?" + new URLSearchParams({ project: projectId, goal: '分析渠道' });
+  const entryPath = `/api/mono/entry?project=${projectId}&id=order&version=2`;
+  const gap = (await readAsMember(discover)).gaps.find(item => item.id === 'order');
+  assert.equal(gap.change, 'changed');
+  assert.deepEqual(gap.steps.map(step => [step.workflowId, step.stepId]), [[analysis.id, 'inspect'], ['develop', 'build']]);
+  assert.equal(gap.expectedSha256, a.sha256);
+  assert.equal(gap.currentSha256, b.sha256);
+  assert.equal(gap.maintainer, '渠道负责人');
+  assert.equal((await readAsMember(entryPath)).content, undefined);
+  const use = await readAsMember(`${source}/impact`);
+  assert.equal(use.workflowSteps.length, 2);
+  assert.deepEqual(use.work, []);
+  assert.deepEqual((await request(`${source}/impact`)).work.map(item => [item.taskId, item.basis]), [[task.id, originalBasis]]);
+  await readAsMember(`/api/tasks/${task.id}/basis`, 404);
+  const report = { version: b.sourceVersion, requestId: randomUUID(), summary: '两个流程需复核渠道展示口径。', confirmed: true };
+  const submit = (data, expected = 201) => request(`${source}/report`, data, expected, projectId, member);
+  await submit({ ...report, confirmed: false }, 400);
+  await submit({ ...report, evidence: '此接口不接受私有附件' }, 400);
+  const suggestion = await submit(report);
+  assert.equal((await submit(report)).proposal.id, suggestion.proposal.id);
+  assert.equal((await submit({ ...report, version: suggestion.source.version, requestId: randomUUID() })).reused, true);
+  assert.equal((await request(source)).source.proposals.length, 1);
+  const reviewedB = await approve(b, suggestion.source.version);
+  const draft = await post({ ...create('仅本人可见的复核分支'), mainRevision: 2, taskId: task.id });
+  const edited = await post(save(draft, { ...entryA, summary: '渠道规则 B', scope: '历史订单与启用渠道' }, true));
+  await readAsMember(`${path}?id=${edited.branch.id}`, 404);
+  const preview = `/api/mono/entry?project=${projectId}&branch=${edited.branch.id}&id=order&version=${edited.branch.version}`;
+  assert.match((await request(preview)).content, /B 正式原文/);
+  await readAsMember(preview, 404);
+  await post({ ...merge(edited), confirmed: false }, 400);
+  assert.equal((await main()).manualVersion, 2);
+  const churn = (await revise(reviewedB.source.version, '第三次改动，旧分支确认已经失效。')).observation;
+  await approve(churn);
+  await post(merge(edited), 409);
+  assert.equal((await main()).manualVersion, 2);
+  const rechecked = await post(save(await read(edited), { ...entryA, summary: '渠道规则 B', scope: '历史订单与启用渠道' }, true));
+  await post(merge(rechecked));
+  await post(merge(rechecked), 409);
+  const now = await readAsMember(entryPath.replace('version=2', 'version=3'));
+  assert.match(now.content, /第三次改动/);
+  assert.equal((await readAsMember(entryPath)).content, undefined);
+  assert.equal((await main()).history[0].label, '合并知识分支');
+  await access(2, null);
+  await readAsMember(entryPath.replace('version=2', 'version=3'), 403);
+  await readAsMember(`${source}/impact`, 403);
 });

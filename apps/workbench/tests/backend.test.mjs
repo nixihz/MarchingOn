@@ -201,7 +201,7 @@ test('非法输入不创建记录，也不会把任意状态当成完成', async
   assert.equal(store.listTasks().length, 0);
   const task = createTask(store);
   for (const patch of [
-    { version: task.version, status: 'completed' },
+    { version: task.version, status: 'unknown' },
     { version: null, title: '修改' },
     { version: task.version, goal: [] },
   ]) {

@@ -34,7 +34,7 @@ function diagnosisInstruction(auth, failure) {
 
 export function createAcceptanceRepairManager({ store, targets = [], implementationManager, engineeringManager,
   browserVerificationManager, projectCheckManager = null, acceptanceManager = createAcceptanceManager({ store, engineeringManager, browserVerificationManager, projectCheckManager }),
-  beforeAction = null } = {}) {
+  beforeAction = null, snapshotTarget = snapshotEngineeringTarget } = {}) {
   const records = store.acceptanceRepairs;
   records.interruptActive();
   const preparations = new Set(); let closing = false;
@@ -82,7 +82,7 @@ export function createAcceptanceRepairManager({ store, targets = [], implementat
   async function fresh(id, { source = true } = {}) {
     let run = control(id); bindings(run);
     if (beforeAction) { await beforeAction({ taskId: run.taskId, targetId: run.authorization.targetId, kind: 'engineering' }); run = control(id); bindings(run); }
-    const snapshot = await snapshotEngineeringTarget(targetFor(run.authorization.targetId));
+    const snapshot = await snapshotTarget(targetFor(run.authorization.targetId));
     run = control(id); bindings(run);
     if (source && snapshot.digest !== run.sourceDigest) throw new AppError(409, 'source_changed', '源码已偏离本次返修的预期现场，没有继续写入或检查。');
     return snapshot;
@@ -278,7 +278,7 @@ export function createAcceptanceRepairManager({ store, targets = [], implementat
           targetFingerprint: targetFingerprint(target), projectBindingDigest: hash(store.getTask(taskId).projectBinding ?? null),
           files: [...offered.target.files], readFiles: [...offered.target.readFiles], scenarios: [...scenarios], failure: { kind: evidence.kind, id: evidence.id, evidence, record } };
         if (beforeAction) await beforeAction({ taskId, targetId: target.id, kind: 'engineering' });
-        const snapshot = await snapshotEngineeringTarget(target);
+        const snapshot = await snapshotTarget(target);
         if (snapshot.digest !== view.currentRevision.digest) throw new AppError(409, 'source_changed', '源码已偏离当前失败成果，请重新捕获并验证。');
         const latest = await acceptanceManager.view(taskId);
         if (latest.taskVersion !== input.version || latest.currentRevision?.id !== input.revisionId

@@ -87,6 +87,8 @@ test('共享组在两个项目分别授权；组员调整、单人授权和移�
   await change(peer, team, grant(a, 'member', bob, 'Owner'), 403);
   await change(peer, team, { ...group, groupId: target, subjects: [] }, 403);
   const call = await mcp(t, f, peer);
+  await call('get_workflow', { project: b, id: 'develop', version: 1 });
+  await peer(`/api/mono/${b}`, { base: 1, workflows: [analysis] }, 403);
   const { task } = await peer(tasks(a), draft(a), 201);
   await owner(`/api/tasks/${task.id}?project=${a}`, undefined, 404);
   assert.equal((await call('get_task', { project: a, taskId: task.id })).task.id, task.id);
@@ -96,6 +98,9 @@ test('共享组在两个项目分别授权；组员调整、单人授权和移�
   assert.equal((await call('list_tasks', { project: b })).total, 0);
 
   team = await change(owner, team, grant(b, 'member', bob, 'Member'));
+  const sources = async () => (await peer('/api/projects')).projects.find(item => item.id === b)?.access.memberships
+    .map(({ kind, role }) => [kind, role]).sort();
+  assert.deepEqual(await sources(), [['group', 'Viewer'], ['member', 'Member']]);
   const record = { project: b, title: '单人授权', goal: '核对访问范围', requestId: randomUUID() };
   assert.equal((await call('create_task_draft', record)).task.projectId, b);
   team = await change(owner, team, { ...group, groupId: target, subjects: [] });
@@ -103,6 +108,7 @@ test('共享组在两个项目分别授权；组员调整、单人授权和移�
   await call('get_task', { project: a, taskId: task.id }, 'project_forbidden');
   await call('get_task', { taskId: task.id }, 'task_not_found');
   await peer(tasks(b), draft(b), 201);
+  assert.deepEqual(await sources(), [['member', 'Member']]);
   team = await change(owner, team, { ...group, groupId: target });
   assert.equal((await peer(`/api/tasks/${task.id}`)).task.id, task.id);
   team = await change(owner, team, { action: 'removeMember', subject: bob });
@@ -112,6 +118,8 @@ test('共享组在两个项目分别授权；组员调整、单人授权和移�
     await peer(tasks(id), undefined, 403);
     await call('list_tasks', { project: id }, 'project_forbidden');
   }
+  assert.equal((await peer('/api/mcp-tokens')).tokens.length, 1);
+  await peer('/api/me');
   await change(owner, team, addBob);
   await call('create_task_draft', record, 'project_forbidden');
 });
@@ -374,4 +382,33 @@ test('旧库两个项目的同号任务升级后均可定位，移动、重启�
     await request('/api/tasks/' + a.id + '/move?project=' + a.projectId, { version: 4, targetProjectId: b.projectId }, 409);
     assert.equal((await request(resolve(path))).projectId, a.projectId);
   });
+});
+
+test('第二位负责人仍不能读取对方的私有链接、接续候选、导出或关联知识分支', async t => {
+  const f = await start(t);
+  const owner = web(f), peer = web(f, bob);
+  let team = await createTeam(owner, '权限验收');
+  team = await change(owner, team, addBob);
+  team = await change(owner, team, { action: 'createProject', name: '渠道' });
+  const project = team.projects[0].id;
+  const query = path => `${path}?project=${project}`;
+  const { task } = await owner(query('/api/tasks'), { projectId: project, title: '甲的私有上下文', goal: '内部待决事项' }, 201);
+  const privateDraft = await owner(query(`/api/mono/${project}/branches`), {
+    action: 'create', name: '仅甲可读的草稿', mainRevision: 1, taskId: task.id,
+  }, 201);
+  const client = await mcp(t, f, peer);
+  await client('get_workflow', { project, id: 'develop', version: 1 }, 'project_forbidden');
+  team = await change(owner, team, grant(project, 'member', bob, 'Viewer'));
+  assert.equal((await client('get_workflow', { project, id: 'develop', version: 1 })).id, 'develop');
+  await peer(query(`/api/mono/${project}`), { base: 1, workflows: [analysis] }, 403);
+  team = await change(owner, team, grant(project, 'member', bob, 'Owner'));
+  await peer(query(`/api/mono/${project}`), { base: 1, workflows: [{ ...analysis, steps: analysis.steps.map(step => ({ ...step, entries: ['overview'] })) }] }, 201);
+  assert.equal((await client('get_workflow', { project, id: analysis.id, version: 2 })).id, analysis.id);
+  assert.equal((await client('resume_work', { project, query: task.title })).status, 'no_match');
+  await client('get_task', { project, taskId: task.id }, 'task_not_found');
+  await client('get_knowledge_branch', { project, id: privateDraft.branch.id }, 'branch_not_found');
+  await peer(`/api/task-link?path=${encodeURIComponent(task.taskPath)}`, undefined, 404);
+  await peer(query(`/api/tasks/${task.id}/export`), undefined, 404);
+  await change(owner, team, grant(project, 'member', bob, null));
+  await client('get_workflow', { project, id: analysis.id, version: 2 }, 'project_forbidden');
 });

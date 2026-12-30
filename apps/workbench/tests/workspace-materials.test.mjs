@@ -175,3 +175,31 @@ test('目标项目为关联资料保留目录名额，达到本地上限时仍�
   const list = projectImportsSchema.parse({ projects: projectImports.list(actor) });
   assert.equal(list.projects.length, importLimits.records);
 });
+
+test('逐文件回读纳入结果，超限、非 Markdown、后续关联及撤权均有边界', async t => {
+  const { store, link, links, read } = fixture(t);
+  const files = Array.from({ length: 21 }, (_, i) => ({ path: 'doc-' + String(i).padStart(2, '0') + '.md', content: '规则' }));
+  initializeWorkspaceMono(store, link([...files, { path: 'large.md', content: '大'.repeat(22000) },
+    { path: 'client.ts', content: 'export {}' }]));
+  link([{ path: 'later.md', content: '后来补充' }]);
+  const coverage = async () => (await read(store.project.id, { materials: 1 })).files;
+  const rows = await coverage();
+  assert.equal(rows.filter(item => item.included).length, 20);
+  for (const [path, why] of [['doc-20.md', /20 份/], ['large.md', /64 KiB/], ['client.ts', /\.md/], ['later.md', /后续关联/]]) {
+    const row = rows.find(item => item.title.includes(path));
+    assert.equal(row.included, false);
+    assert.match(row.reason, why);
+  }
+  const entry = store.mono.read().entries[0];
+  links.shift();
+  assert.equal((await coverage()).length, 1);
+  const denied = await read('entry', { id: entry.id, version: 1 });
+  assert.equal(denied.status, 'denied');
+  assert.equal(denied.content, undefined);
+  assert.equal(denied.change, 'access_lost');
+  const gap = (await read('discover', { goal: '开发新功能' })).gaps.find(item => item.id === entry.id);
+  assert.equal(gap.change, 'access_lost');
+  assert.deepEqual(gap.steps.map(step => step.stepId), ['step-1']);
+  assert.equal(gap.resolution.suggestedRead, undefined);
+  assert.equal(gap.currentSha256, undefined);
+});

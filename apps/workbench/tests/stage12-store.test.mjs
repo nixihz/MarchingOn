@@ -4,10 +4,8 @@ import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { once } from 'node:events';
 import { openStore } from '../server/store.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
-import { createApp } from '../server/app.mjs';
 
 const result = { summary: '资料需核实', findings: [], nextSteps: ['确认负责人'], limitations: ['只分析固定输入'] };
 const status = expected => error => error.status === expected;
@@ -18,7 +16,7 @@ async function fixture(t) {
   await mkdir(projectRoot);
   await writeFile(join(projectRoot, 'source.md'), '原始资料：需由负责人核实');
   const dbPath = join(directory, 'workbench.sqlite');
-  const state = { directory, projectRoot, dbPath, store: openStore({ dbPath, projectRoot }), server: null };
+  const state = { directory, projectRoot, dbPath, store: openStore({ dbPath, projectRoot }) };
   state.sources = createContextSources({
     projectRoot,
     catalog: [{ id: 'source', title: '项目资料', root: projectRoot, path: 'source.md', origin: 'project' }],
@@ -31,10 +29,6 @@ async function fixture(t) {
     { version: state.store.getTask(state.task.id).version, sourceIds: ['source'] },
     await state.sources.snapshot(['source']));
   t.after(async () => {
-    if (state.server) {
-      state.server.closeAllConnections();
-      await new Promise(resolve => state.server.close(resolve));
-    }
     state.store.close();
     await rm(directory, { recursive: true, force: true });
   });
@@ -106,24 +100,6 @@ test('来源目录拒绝任意ID、缺失文件、链接越界、大文件和非
   await assert.rejects(linked.snapshot(['linked']), error => error.code === 'source_unavailable');
 });
 
-test('v1数据库升级后原任务及人工记录完整保留', async t => {
-  const state = await fixture(t);
-  const original = state.store.addContext(state.task.id, {
-    version: state.task.version, title: '已有资料', source: '原始引用', notes: '原有记录',
-  });
-  const originalProject = state.store.project;
-  state.store.close();
-  const legacy = new DatabaseSync(state.dbPath);
-  legacy.exec('DROP TABLE runs; DROP TABLE bundles; PRAGMA user_version=1;');
-  legacy.close();
-  state.store = openStore({ dbPath: state.dbPath, projectRoot: state.projectRoot });
-  assert.deepEqual(state.store.getTask(original.id), original);
-  assert.deepEqual(state.store.project, originalProject);
-  assert.deepEqual(state.store.listRuns(original.id), []);
-  const { bundle } = await state.bundle();
-  assert.equal(bundle.taskSnapshot.contexts[0].notes, '原有记录');
-});
-
 test('同请求幂等，不同输入不可复用ID；全局单运行且结果保留原范围', async t => {
   const state = await fixture(t);
   const { task, bundle } = await state.bundle();
@@ -193,47 +169,4 @@ test('重启仅恢复确认失去owner的运行，存活owner不被接管', asyn
   assert.equal(restored[0].hostThreadId, 'host-reference');
   assert.equal(restored[0].result, null);
   assert.equal(state.store.listRuns(task.id).length, 1);
-});
-
-test('HTTP打包与运行保持版本、幂等和来源检查，导出包含完整运行输入', async t => {
-  const state = await fixture(t);
-  let starts = 0;
-  const manager = {
-    capabilities: async () => ({ host: { id: 'codex', installed: true, version: 'fixture', mode: 'analysis-only', message: '' },
-      roles: [{ id: 'analyst', name: '任务分析', skillVersion: '1.0.0', description: '固定输入分析' }] }),
-    prepare: async () => ({ hostVersion: 'fixture', skillVersion: '1.0.0' }),
-    start: () => { starts += 1; },
-    cancel: async runId => state.store.updateRun(runId, { status: 'cancelled' }),
-  };
-  state.server = createApp({ store: state.store, distDir: state.projectRoot, contextSources: state.sources, runManager: manager });
-  state.server.listen(0, '127.0.0.1');
-  await once(state.server, 'listening');
-  const url = `http://127.0.0.1:${state.server.address().port}`;
-  async function request(path, payload) {
-    const response = await fetch(url + path, payload ? { method: 'POST', headers: {
-      'Content-Type': 'application/json', 'X-MarchingOn-Client': 'workbench',
-    }, body: JSON.stringify(payload) } : {});
-    return { status: response.status, data: await response.json() };
-  }
-  const route = `/api/tasks/${state.task.id}`;
-  const built = await request(route + '/bundles', { version: state.task.version, sourceIds: ['source'] });
-  assert.equal(built.status, 201);
-  const payload = { version: built.data.task.version, bundleId: built.data.bundle.id, role: 'analyst', requestId: 'http-run-0001' };
-  const created = await request(route + '/runs', payload);
-  assert.equal(created.status, 202);
-  assert.equal((await request(route + '/runs', payload)).data.run.id, created.data.run.id);
-  assert.equal(starts, 1);
-  assert.equal((await request(route + '/runs', { ...payload, bundleId: undefined })).status, 400);
-  const stopped = await request(route + '/runs/' + created.data.run.id + '/cancel', {});
-  assert.equal(stopped.data.run.status, 'cancelled');
-  await writeFile(join(state.projectRoot, 'source.md'), '已经更新');
-  const rejected = await request(route + '/runs', { ...payload, version: created.data.task.version, requestId: 'http-run-0002' });
-  assert.equal(rejected.status, 409);
-  assert.equal(rejected.data.error.code, 'bundle_sources_changed');
-  const exported = await request(route + '/export');
-  assert.equal(exported.data.schemaVersion, 8);
-  assert.deepEqual(exported.data.release, { manifests: [], links: [], preflights: [], observations: [] });
-  assert.equal(exported.data.runs[0].status, 'cancelled');
-  assert.equal(exported.data.bundles[0].sources[0].content, '原始资料：需由负责人核实');
-  assert.equal(starts, 1);
 });

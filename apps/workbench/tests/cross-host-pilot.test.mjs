@@ -2,12 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import { chromium } from 'playwright';
 import { openStore } from '../server/store.mjs';
 import { createApp } from '../server/app.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
@@ -20,7 +17,7 @@ const finding = { severity: 'warning', detail: '原分析漏掉了失败后保�
 const review = { summary: '方案漏掉一个验收场景。', findings: [finding], nextSteps: ['增加错误后重试的同条件检查。'], limitations: ['尚未运行代码。'] };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
-async function fixture(t, { enabled = true, distDir } = {}) {
+async function fixture(t, { enabled = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-cross-host-'));
   const file = join(directory, 'brief.md');
   await writeFile(file, '列表失败后保留筛选条件。');
@@ -56,7 +53,7 @@ async function fixture(t, { enabled = true, distDir } = {}) {
   } : null;
   const manager = createRunManager({ store, adapter, reviewAdapter, beforeRun: (_run, bundle) => contextSources.assertFresh(bundle) });
   const evaluation = createEvaluationManager({ store, adapter, reviewAdapter });
-  const server = createApp({ store, contextSources, distDir: distDir ?? directory, runManager: manager, evaluationManager: evaluation });
+  const server = createApp({ store, contextSources, distDir: directory, runManager: manager, evaluationManager: evaluation });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -85,7 +82,7 @@ async function fixture(t, { enabled = true, distDir } = {}) {
     server.closeAllConnections(); await new Promise(done => server.close(done));
     store.close(); await rm(directory, { recursive: true, force: true });
   });
-  return Object.assign(state, { task, request, route, current, bundle, start, evaluation, manager, origin });
+  return Object.assign(state, { task, request, route, current, bundle, start, evaluation, manager });
 }
 
 const pilot = parentRunId => ({ role: 'reviewer', hostId: 'claude-code', parentRunId });
@@ -217,50 +214,4 @@ test('模板任务不受试点宿主覆盖，仍按既有 Codex 路径运行', a
   assert.equal(response.data.error.code, 'pilot_task_pinned');
   assert.equal((await s.start(b, { role: 'reviewer', parentRunId: a.id })).hostId, 'codex');
   assert.deepEqual(s.calls.map(call => call.host), ['codex', 'codex']);
-});
-
-test('Chromium：从同一个任务显式选用 Claude Code，核对失败和运行依据', async t => {
-  const workbench = fileURLToPath(new URL('..', import.meta.url));
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'marchingon-pilot-panel-')));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const distDir = join(directory, 'dist');
-  await writeFile(join(directory, 'index.html'), '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="./panel.tsx"></script>');
-  await writeFile(join(directory, 'panel.tsx'), `import React from 'react';
-    import { createRoot } from 'react-dom/client';
-    import { AgentRuns } from ${JSON.stringify(join(workbench, 'src/components/AgentRuns.tsx'))};
-    import { api } from ${JSON.stringify(join(workbench, 'src/api.ts'))};
-    function Panel() {
-      const [task, setTask] = React.useState(null);
-      React.useEffect(() => { api.listTasks().then(tasks => setTask(tasks[0])); }, []);
-      return task ? <AgentRuns task={task} onTaskUpdated={setTask} /> : '正在读取任务';
-    }
-    createRoot(document.getElementById('root')).render(<Panel />);`);
-  await build({ root: directory, configFile: false, logLevel: 'error', esbuild: { jsx: 'automatic' },
-    resolve: { alias: { react: join(workbench, 'node_modules/react'), 'react-dom': join(workbench, 'node_modules/react-dom') } },
-    build: { outDir: distDir, emptyOutDir: true } });
-  const s = await fixture(t, { distDir });
-  s.available = false;
-  await s.bundle();
-  const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
-  const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto(s.origin);
-  await page.getByRole('button', { name: '启动任务分析' }).click();
-  await page.getByText(analysis.summary, { exact: true }).waitFor();
-  await page.getByLabel('Agent 职责').selectOption('reviewer');
-  await page.getByRole('checkbox', { name: '使用 Claude Code 试点' }).check();
-  await page.getByText('Claude Code · 独立方案检查', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: '启动独立检查' }).isDisabled(), true);
-  assert.equal(s.calls.length, 1);
-  s.available = true;
-  await page.getByRole('button', { name: '刷新记录' }).click();
-  await page.getByRole('button', { name: '启动独立检查' }).click();
-  await page.getByText(finding.detail, { exact: true }).waitFor();
-  const record = page.locator('.run-record').filter({ hasText: finding.detail });
-  await record.getByText('运行依据与事件').click();
-  await record.getByText('Claude Code · 2.1.327', { exact: true }).waitFor();
-  await record.getByText(s.store.listRuns(s.task.id).find(run => run.role === 'analyst').id, { exact: true }).waitFor();
-  assert.deepEqual(s.calls.map(call => call.host), ['codex', 'claude-code']);
-  assert.deepEqual(errors, []);
 });

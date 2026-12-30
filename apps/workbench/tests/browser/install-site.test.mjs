@@ -44,10 +44,11 @@ test('工作台和产品介绍可进入同域安装页、复制命令并下载�
   await page.getByRole('heading', { name: '在 Codex 中安装 MarchingOn' }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByText('能直接补充项目知识吗？').waitFor();
-  await page.getByRole('button', { name: '复制 Skill 安装命令' }).press('Enter');
-  await page.getByRole('status').getByText('已复制 Skill 安装命令。').waitFor();
+  assert.equal(await page.getByText(/Skill/i).count(), 0);
+  await page.getByRole('button', { name: '复制 MCP 登记命令' }).press('Enter');
+  await page.getByRole('status').getByText('已复制 MCP 登记命令。').waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
-    'npx skills@1.9.0 add "$HOME/.local/share/marchingon/marchingon" --skill marchingon -a codex -g');
+    'codex mcp add marchingon -- "$(command -v node)" "$HOME/.local/share/marchingon/marchingon-mcp.cjs"');
   const pending = page.waitForEvent('download');
   await page.getByRole('link', { name: '下载 Codex 安装包' }).click();
   const download = await pending;
@@ -55,13 +56,8 @@ test('工作台和产品介绍可进入同域安装页、复制命令并下载�
   await download.saveAs(archive);
   const expected = await (await page.request.get(`${origin}/install/downloads/${archiveName}.sha256`)).text();
   assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), expected.split(' ')[0]);
-  const references = ['engineering', 'feedback', 'knowledge', 'mono', 'release', 'task'].map(name => `references/${name}.md`);
   assert.deepEqual(execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n').sort(),
-    ['THIRD_PARTY_NOTICES.txt', 'marchingon-mcp.cjs', 'marchingon/', 'marchingon/SKILL.md',
-      'marchingon/references/', ...references.map(reference => `marchingon/${reference}`)].sort());
-  const entry = execFileSync('tar', ['-xOzf', archive, 'marchingon/SKILL.md'], { encoding: 'utf8' });
-  assert.match(entry, /^name: marchingon$/m);
-  for (const reference of references) assert.ok(entry.includes(`](${reference})`), `入口未指向 ${reference}`);
+    ['THIRD_PARTY_NOTICES.txt', 'marchingon-mcp.cjs']);
   assert.ok(requests.every(url => new URL(url).origin === origin && !new URL(url).pathname.startsWith('/api/')));
   await page.getByRole('link', { name: 'MarchingOn', exact: true }).click();
   await page.waitForURL(`${origin}/`);
@@ -83,13 +79,11 @@ test('工作台和产品介绍可进入同域安装页、复制命令并下载�
     assert.ok(!result.isError, JSON.stringify(result.content));
     return result.structuredContent;
   }
-  const saved = store.createTask({ projectId: store.project.id, title: '旧客户端接续', goal: '验证兼容调用' });
-  const found = await call('list_tasks', { query: '旧客户端接续' });
-  assert.equal(found.tasks[0].id, saved.id);
-  const before = await call('get_task_progress', { taskId: saved.id });
-  await call('update_task', { taskId: saved.id, version: before.task.version, status: 'active' });
-  const after = await call('wait_task_progress', { taskId: saved.id, since: before.observation, timeoutMs: 1000 });
-  assert.equal(after.status, 'changed');
-  assert.equal(after.progress.task.status, 'active');
-  assert.equal(store.getTask(saved.id).version, saved.version + 1);
+  const project = store.project.id;
+  const saved = await call('record_progress', { project, title: '列表重试', goal: '保留筛选条件',
+    requestId: 'install-test-01', kind: 'progress', text: '已核对筛选条件' });
+  const resumed = await call('resume_work', { project, query: '列表重试' });
+  assert.equal(resumed.task.id, saved.task.id);
+  assert.equal(resumed.latest.id, saved.recordId);
+  assert.equal(resumed.latest.text, '已核对筛选条件');
 });

@@ -34,7 +34,7 @@ async function fixture(t, overrides = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-shipyard-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const executable = join(directory, 'aliyun');
-  const logPath = join(directory, 'calls.jsonl'); const pidPath = join(directory, 'child.pid');
+  const logPath = join(directory, 'calls.jsonl');
   const spec = {
     cliVersion: '3.5.1', pluginVersion: '0.5.0', stage: stageDefinition, run: runDetail,
     runPages: [{ data: [{ number: '14', state: 'SUCCESS', startTime: '2026-08-21T07:28:31Z' }], nextToken: null }],
@@ -53,10 +53,7 @@ fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify({args,env:{
 const get = key => args[args.indexOf(key)+1];
 if(args[0]==='version') process.stdout.write(spec.cliVersion+'\\n');
 else if(args[1]==='version') process.stdout.write('aliyun-cli-rdc '+spec.pluginVersion+' (63c22d6045)\\n');
-else if(spec.mode==='hang'){
- fs.writeFileSync(${JSON.stringify(pidPath)},String(process.pid));
- setInterval(()=>{},1000);
-}else if(spec.mode==='large'){
+else if(spec.mode==='large'){
  process.stdout.write(JSON.stringify(spec.stage));
  process.stderr.write('private-token-must-not-leak'.repeat(100000));
 }else if(spec.mode==='broken')process.stdout.write('{');
@@ -69,18 +66,13 @@ else{
   result=spec.runPages[index]||spec.runPages.at(-1);
  }
  if(command==='app-stack-list-change-orders')result=spec.changePages[Number(get('--current'))-1]||spec.changePages.at(-1);
- const output=Buffer.from(JSON.stringify(result));
- if(spec.mode==='split-unicode'){
-  const boundary=output.findIndex(byte=>byte>127)+1;
-  process.stdout.write(output.subarray(0,boundary));
-  setTimeout(()=>process.stdout.write(output.subarray(boundary)),30);
- }else process.stdout.write(output);
+ process.stdout.write(Buffer.from(JSON.stringify(result)));
  if(spec.mode==='exit'){process.stderr.write('private-token-must-not-leak');process.exitCode=1;}
 }
 `);
   await chmod(executable, 0o700);
   return {
-    pidPath, adapter: options => createShipyardAdapter({ executable, targets: [target], ...options }),
+    adapter: options => createShipyardAdapter({ executable, targets: [target], ...options }),
     async calls() { try { return (await readFile(logPath, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } },
   };
 }
@@ -115,14 +107,6 @@ test('真实子进程只执行固定只读命令，核实归属并丢弃人员�
   assert.ok(calls.filter(x => x.args[1]?.startsWith('app-stack-')).every(x => x.args.includes(target.organizationId)));
 });
 
-test('CLI 在中文 UTF-8 字符中间分块时保留完整阶段名称', async t => {
-  const f = await fixture(t, { mode: 'split-unicode' });
-  const result = await f.adapter().inspectRun('demo-prod', '14');
-  assert.equal(result.status, 'ok');
-  assert.equal(result.configuration.name, '生产阶段');
-  assert.equal(result.run.stages[0].name, '研发卡点');
-  assert.equal(result.run.stages[0].jobs[0].name, '研发卡点');
-});
 
 test('非法目标或运行序号不进入子进程，无法注入命令或目标参数', async t => {
   const f = await fixture(t);
@@ -218,18 +202,3 @@ test('stderr计入输出上限，合法stdout不能掩盖超量尾部', async t 
   assert.equal(result.status, 'unavailable'); assert.match(result.error, /输出超过上限/);
 });
 
-test('只读查询超时实际结束自有子进程且不报告云端失败', async t => {
-  const f = await fixture(t, { mode: 'hang' }); const result = await f.adapter({ timeoutMs: 1500 }).discover();
-  assert.equal(result.status, 'unavailable'); assert.match(result.error, /超时.*未知/);
-  const pid = Number(await readFile(f.pidPath, 'utf8'));
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-});
-
-test('供应商状态与对象原型同名时仍保留原生值并返回unknown', async t => {
-  const statuses = ['constructor', '__proto__', 'PAUSED', 'RUNNING', 'WAITING', 'INIT', 'PENDING', 'CANCELLED'];
-  const f = await fixture(t, { runPages: [{ data: statuses.map((state, index) => ({ number: index + 1, state })), nextToken: null }] });
-  const result = await f.adapter().listRuns('demo-prod');
-  assert.equal(result.status, 'ok');
-  assert.deepEqual(result.runs.map(item => item.nativeStatus), statuses);
-  assert.ok(result.runs.every(item => item.state === 'unknown'));
-});

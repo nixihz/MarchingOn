@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { createLaunchTracker } from '../server/owned-run.mjs';
 
 test('只有新建记录可以派发一次，重放结果和关闭中的新建记录都不会触发外部动作', async () => {
@@ -26,7 +25,7 @@ test('派发前状态已停止时不启动，同步异常和异步拒绝都进�
   const launches = createLaunchTracker({ onError(error) { errors.push(error.message); } });
   await launches.dispatch(launches.created({ id: 'stopped' }), async () => { throw new Error('不应执行'); }, { canStart: () => false });
   await launches.dispatch(launches.created({ id: 'sync' }), () => { throw new Error('同步失败'); });
-  await launches.dispatch(launches.created({ id: 'async' }), async () => { await delay(1); throw new Error('异步失败'); });
+  await launches.dispatch(launches.created({ id: 'async' }), async () => { await Promise.resolve(); throw new Error('异步失败'); });
   assert.deepEqual(errors, ['记录已停止，本次执行没有开始。', '同步失败', '异步失败']);
   assert.equal(launches.has('sync'), false);
   assert.equal(launches.has('async'), false);

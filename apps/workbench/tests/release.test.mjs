@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -9,11 +8,12 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { openStore } from '../server/store.mjs';
 import { createEngineeringManager } from '../server/engineering-manager.mjs';
-import { defaultEngineeringTargets, snapshotEngineeringTarget } from '../server/engineering-targets.mjs';
+import { defaultEngineeringTargets } from '../server/engineering-targets.mjs';
 import { createReleaseManager } from '../server/release-manager.mjs';
 import { createConduitClient } from '../server/conduit-client.mjs';
 import { createApp } from '../server/app.mjs';
 import { AppError } from '../server/errors.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 
 const actorId = '168045aa-76b8-570d-9f43-eb1cad4fa124';
 const workspaceId = 'b9310e27-bec9-52d9-831a-929743d30fb5';
@@ -68,12 +68,8 @@ function conduitHarness() {
 async function fixture(t, { verify = true, managerOptions = {} } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-release-'));
   const rootPath = join(directory, 'code'); await mkdir(join(rootPath, 'frontend'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '发布测试']); git(['config', 'user.email', 'release@example.invalid']);
-  await writeFile(join(rootPath, '.gitignore'), 'frontend/dist/\n');
   await writeFile(join(rootPath, 'frontend/main.js'), 'export const answer = 1;');
-  git(['add', '.']); git(['commit', '-qm', '固定基线']); git(['checkout', '-qb', 'feature/release']);
-  const target = { ...defaultEngineeringTargets()[0], rootPath, expectedBranch: 'feature/release', baseHead: git(['rev-parse', 'HEAD']),
+  const target = { ...defaultEngineeringTargets()[0], rootPath, expectedBranch: 'feature/release', baseHead: 'fixture-base-head',
     includePaths: ['frontend'], commands: {
       verify: [{ executable: process.execPath, args: ['-e', "const fs=require('fs');if(fs.existsSync('verify-failure')||!fs.readFileSync('frontend/main.js','utf8').includes('answer'))process.exit(1);"], cwd: '.' }],
       build: [{ executable: process.execPath, args: ['-e', "const fs=require('fs');fs.mkdirSync('frontend/dist',{recursive:true});fs.writeFileSync('frontend/dist/index.html','<title>真实固定产物</title>');fs.copyFileSync('frontend/main.js','frontend/dist/main.js');"], cwd: '.' }],
@@ -82,7 +78,7 @@ async function fixture(t, { verify = true, managerOptions = {} } = {}) {
   const store = openStore({ dbPath, projectRoot: directory });
   const task = store.createTask({ projectId: store.project.id, title: '发布固定版本', goal: '验证固定产物', acceptance: 'HTTP版本一致', owner: '业务负责人' });
   const bundle = store.createBundle(task.id, { version: 1, sourceIds: ['brief'] }, [{ id: 'brief', content: '发布验收', sha256: 'brief' }]).bundle;
-  const engineering = createEngineeringManager({ store, targets: [target], artifactRoot });
+  const engineering = createEngineeringManager({ store, targets: [target], artifactRoot, snapshotTarget: fakeSnapshotTarget });
   const revision = (await engineering.revision(task.id, { version: store.getTask(task.id).version, targetId: target.id, bundleId: bundle.id, implementationRef: '独立版本实施' })).revision;
   const operation = async actionId => {
     const result = await engineering.start(task.id, { version: store.getTask(task.id).version, targetId: target.id,
@@ -93,7 +89,7 @@ async function fixture(t, { verify = true, managerOptions = {} } = {}) {
   const build = await operation('build');
   const { conduit, state } = conduitHarness();
   const manager = createReleaseManager({ store, conduit, targets: [target], artifactRoot,
-    availability: async manifestId => ({ manifestId, available: false, mode: 'local-rehearsal', business_release: false }), ...managerOptions });
+    availability: async manifestId => ({ manifestId, available: false, mode: 'local-rehearsal', business_release: false }), snapshotTarget: fakeSnapshotTarget, ...managerOptions });
   const taskId = task.id;
   const version = () => store.getTask(taskId).version;
   const manifest = async (overrides = {}) => (await manager.manifest(taskId, { version: version(), revisionId: revision.id, buildOperationId: build.id,
@@ -162,7 +158,7 @@ test('提供方直接核实清单也检查项目配置，文件读取期间停�
   const s = await fixture(t, { managerOptions: {
     beforeAction: async () => { if (!enabled) throw new AppError(409, 'project_setup_disabled', '项目已停用'); },
     snapshotTarget: async target => {
-      const result = await snapshotEngineeringTarget(target);
+      const result = await fakeSnapshotTarget(target);
       if (disableDuringSnapshot) enabled = false;
       return result;
     },
@@ -221,7 +217,7 @@ test('预检跨异步读取时任务归档或新增反馈，结束前重新读�
       const s = await fixture(inner); const manifest = await s.manifest();
       const manager = createReleaseManager({ store: s.store, conduit: s.conduit, targets: [s.target], artifactRoot: s.artifactRoot,
         snapshotTarget: async target => {
-          const snapshot = await snapshotEngineeringTarget(target);
+          const snapshot = await fakeSnapshotTarget(target);
           if (change === 'archive') s.store.patchTask(s.taskId, { version: s.version(), status: 'archived' });
           else s.store.engineering.addFeedback(s.taskId, { version: s.version(), revisionId: s.revision.id,
             location: '预检期间新增', scenario: '并发反馈', expected: '阻断激活', actual: '当前还存在问题' });
@@ -240,7 +236,7 @@ test('创建回执不明后沿同一请求键恢复，重复请求和进程重�
   const payload = { version: s.version(), manifestId: manifest.id, requestId: 'release-link-request-001' };
   const first = await s.manager.link(s.taskId, payload);
   assert.equal(first.link.status, 'unknown'); assert.equal(first.link.deliveryId, null);
-  const secondManager = createReleaseManager({ store: s.store, conduit: s.conduit, targets: [s.target], artifactRoot: s.artifactRoot });
+  const secondManager = createReleaseManager({ store: s.store, conduit: s.conduit, targets: [s.target], artifactRoot: s.artifactRoot, snapshotTarget: fakeSnapshotTarget });
   const observation = await secondManager.readback(s.taskId, first.link.id);
   assert.equal(observation.detail.id, 'delivery-1');
   const replayed = await secondManager.link(s.taskId, payload);
@@ -313,7 +309,7 @@ test('确认请求已持久登记但回执全失时，重建管理器也不能�
   let calls = 0;
   s.conduit.confirm = async () => { calls += 1; throw new AppError(502, 'conduit_result_unknown', '请求是否到达未知'); };
   await assert.rejects(s.manager.confirm(s.taskId, link.id, { version: s.version(), expectedRevision: 1, manifestDigest: manifest.digest }), error => error.code === 'conduit_result_unknown');
-  const restarted = createReleaseManager({ store: s.store, conduit: s.conduit, targets: [s.target], artifactRoot: s.artifactRoot });
+  const restarted = createReleaseManager({ store: s.store, conduit: s.conduit, targets: [s.target], artifactRoot: s.artifactRoot, snapshotTarget: fakeSnapshotTarget });
   await restarted.readback(s.taskId, link.id);
   await assert.rejects(restarted.confirm(s.taskId, link.id, { version: s.version(), expectedRevision: 1, manifestDigest: manifest.digest }), error => error.code === 'release_confirmation_already_requested');
   assert.equal(calls, 1);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -40,10 +40,7 @@ export async function manualReleaseFixture(t, { distDir, rehearsal = false } = {
   await mkdir(rootPath);
   await writeFile(join(rootPath, '.gitignore'), 'dist/\n');
   await writeFile(join(rootPath, 'index.html'), artifact);
-  const git = (...args) => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'fixture-release'); git('add', '.');
-  git('-c', 'user.name=测试', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', '隔离发布基线');
-  const target = { id: 'fixture-release', name: '隔离工程现场', rootPath, expectedBranch: 'fixture-release', baseHead: git('rev-parse', 'HEAD'),
+  const target = { id: 'fixture-release', name: '隔离工程现场', rootPath, expectedBranch: 'fixture-release', baseHead: 'fixture-base-head',
     origin: rehearsal ? 'registered-rehearsal-copy' : 'registered-existing-checkout', includePaths: ['index.html'],
     artifactPath: 'dist', actions: [{ id: 'verify', label: '固定回归' }, { id: 'build', label: '归档构建' }],
     commands: {
@@ -109,12 +106,15 @@ else process.exit(5);
   };
   state.open = async () => {
     const store = state.store = openStore({ dbPath, projectRoot: directory });
-    const engineeringManager = state.engineering = createEngineeringManager({ store, targets: [target], artifactRoot });
+    const engineeringManager = state.engineering = createEngineeringManager({
+      store, targets: [target], artifactRoot, snapshotTarget: fakeSnapshotTarget,
+    });
     const browserVerificationManager = state.browser = await createBrowserVerificationManager({
-      store, targets: [target], engineeringManager, reportRoot: join(directory, 'reports'),
+      store, targets: [target], engineeringManager, reportRoot: join(directory, 'reports'), snapshotTarget: fakeSnapshotTarget,
     });
     const projectSetupManager = state.setup = createProjectSetupManager({
       store, methods: [], registry: { describe: () => descriptor, list: () => [descriptor], tools: () => [] },
+      inspectTarget: async item => ({ root: item.rootPath, branch: item.expectedBranch, head: item.baseHead }),
       adapter: { async profile() {
         await state.profileHook?.();
         return { available: true, host: { id: 'fixture', version: '1' }, model: 'fixture',
@@ -122,13 +122,13 @@ else process.exit(5);
       } },
     });
     const projectCheckManager = state.checks = createProjectCheckManager({
-      store, targets: [target], engineeringManager, browserVerificationManager, projectSetupManager,
+      store, targets: [target], engineeringManager, browserVerificationManager, projectSetupManager, snapshotTarget: fakeSnapshotTarget,
     });
     const implementationManager = state.implementation = createImplementationManager({
-      store, targets: [target], recordRoot: join(directory, 'implementations'),
+      store, targets: [target], recordRoot: join(directory, 'implementations'), snapshotTarget: fakeSnapshotTarget,
     });
     const acceptanceRepairManager = state.repairs = createAcceptanceRepairManager({
-      store, targets: [target], engineeringManager, implementationManager, browserVerificationManager, projectCheckManager,
+      store, targets: [target], engineeringManager, implementationManager, browserVerificationManager, projectCheckManager, snapshotTarget: fakeSnapshotTarget,
     });
     const shipyard = createShipyardAdapter({ executable, targets: [state.adapterTarget], env: {}, timeoutMs: 5000 });
     const server = state.server = createApp({ store, distDir: distDir ?? directory, engineeringManager,

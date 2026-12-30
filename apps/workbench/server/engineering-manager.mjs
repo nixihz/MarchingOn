@@ -109,6 +109,7 @@ async function artifactDigest(source) {
 export function createEngineeringManager({
   store, targets = defaultEngineeringTargets(), artifactRoot, previewFactory = createPreview,
   codetree = createCodetreeAdapter(), execute = executeEngineeringCommand, beforeAction = null, resolveTarget = null,
+  snapshotTarget = snapshotEngineeringTarget,
 } = {}) {
   const engineering = store.engineering;
   const registered = new Map(targets.map(target => [target.id, target]));
@@ -125,7 +126,7 @@ export function createEngineeringManager({
     return revision;
   };
   async function fresh(revision) {
-    const current = await snapshotEngineeringTarget(targetFor(revision.targetId));
+    const current = await snapshotTarget(targetFor(revision.targetId));
     if (current.digest !== revision.digest) throw new AppError(409, 'source_changed', '代码已偏离所选成果版本，请重新捕获后操作。');
     if (store.getTask(revision.taskId).scopeVersion !== revision.scopeVersion) throw new AppError(409, 'revision_stale', '任务范围已变化，本次结果不作为当前依据。');
     return current;
@@ -257,7 +258,7 @@ export function createEngineeringManager({
         taskId, mode: 'local-preview', operationId: preview.operationId,
       };
     },
-    async targets() { return { targets: await Promise.all(targets.map(publicEngineeringTarget)) }; },
+    async targets() { return { targets: await Promise.all(targets.map(target => publicEngineeringTarget(target))) }; },
     codetree() { return codetree.discover(); },
     list(taskId) { const data = engineering.list(taskId); return { ...data, operations: data.operations.map(presentOperation) }; },
     async revision(taskId, payload, { assertAuthorized = null } = {}) {
@@ -265,7 +266,7 @@ export function createEngineeringManager({
       if (beforeAction) await beforeAction({ taskId, targetId: payload.targetId, actionId: null, kind: 'engineering' });
       assertAuthorized?.();
       const target = targetFor(payload.targetId);
-      const snapshot = await snapshotEngineeringTarget(target);
+      const snapshot = await snapshotTarget(target);
       assertAuthorized?.();
       if (beforeAction) await beforeAction({ taskId, targetId: payload.targetId, actionId: null, kind: 'engineering' });
       assertAuthorized?.();

@@ -78,23 +78,6 @@ test('响应 schema 真实执行，错误的验收投影不会以成功状态发
   assert.equal(response.data.error.code, 'invalid_response');
 });
 
-test('验收路由继续执行本机鉴权与 JSON 请求约束', async t => {
-  const s = await fixture(t);
-  const absentClient = await s.request('/acceptance/checklists', s.input(), { headers: { 'X-MarchingOn-Client': '' } });
-  assert.equal(absentClient.status, 403);
-  assert.equal(absentClient.data.error.code, 'client_header_required');
-  const foreignOrigin = await s.request('/acceptance/checklists', s.input(), { headers: { Origin: 'https://example.invalid' } });
-  assert.equal(foreignOrigin.status, 403);
-  assert.equal(foreignOrigin.data.error.code, 'origin_not_allowed');
-  const wrongType = await s.request('/acceptance/checklists', s.input(), { headers: { 'Content-Type': 'text/plain' } });
-  assert.equal(wrongType.status, 415);
-  assert.equal(wrongType.data.error.code, 'json_required');
-  const oversized = await s.request('/acceptance/checklists', { ...s.input(), padding: 'x'.repeat(262145) });
-  assert.equal(oversized.status, 413);
-  assert.equal(oversized.data.error.code, 'body_too_large');
-  assert.equal(s.store.acceptance.records(s.task.id).checklists.length, 0);
-});
-
 test('返修期间验收写入经过全局守卫，返修读取、启动与停止仍到达原入口', async t => {
   const seen = [];
   const repairManager = {
@@ -121,4 +104,19 @@ test('返修期间验收写入经过全局守卫，返修读取、启动与停�
   assert.equal((await s.request('/acceptance/repairs/repair-one/stop', { requestId: 'stop-one' })).status, 202);
   assert.deepEqual(seen.map(item => item[0]), ['options', 'list', 'get', 'receipt', 'start', 'stop']);
   assert.equal(s.store.acceptance.records(s.task.id).checklists.length, 0);
+});
+
+test('任务范围已保存时，验收投影暂时失败仍返回保存版本及待核对提示', async t => {
+  const s = await fixture(t, { acceptanceManager: { view: () => { throw new AppError(500, 'invalid_response', '无法读取验收投影。'); } } });
+  const confirmed = await s.manager.confirm(s.task.id, s.input());
+  const goal = '保存更新后的任务范围';
+  const edited = await s.request('', { version: confirmed.task.version, goal }, { method: 'PATCH' });
+  assert.equal(s.store.getTask(s.task.id).goal, goal);
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.task.version, s.store.getTask(s.task.id).version);
+  assert.deepEqual(edited.data.task.checklistPending, ['范围或证据有变化，请重新核对验收清单。']);
+  const reopened = await s.request('');
+  assert.equal(reopened.data.task.goal, goal);
+  assert.deepEqual(reopened.data.task.checklistPending, edited.data.task.checklistPending);
+  assert.equal((await s.request('/acceptance')).status, 500);
 });

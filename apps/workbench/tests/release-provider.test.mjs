@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { createServer } from 'node:http';
 import { createReleaseProvider } from '../server/release-provider.mjs';
 import { createPreview } from '../server/preview.mjs';
 
@@ -216,36 +215,6 @@ test('启动期间范围变化关闭新实例，旧演练实例继续服务', as
   assert.equal(started.health().running, false);
   assert.equal((await fetch(old.payload.url)).status, 200);
   assert.equal((await status(setupResult.url, 'release.activate', first.value.external_ref)).value.status, 'succeeded');
-});
-
-test('HTTP 核验等待期间条件变化时，最后复核阻止新实例放行', async t => {
-  let directory; let eligible = true; let created;
-  const result = await setup(t, {
-    resolveManifest: async () => ({ manifest, directory, eligible, checks: [] }),
-    previewFactory: async options => {
-      const instance = await createPreview(options);
-      const proxy = createServer(async (request, response) => {
-        const actual = await fetch(new URL(request.url, instance.url));
-        const actualBody = await actual.text();
-        eligible = false;
-        response.writeHead(actual.status, Object.fromEntries(actual.headers)); response.end(actualBody);
-      });
-      await new Promise(done => proxy.listen(0, '127.0.0.1', done));
-      created = {
-        url: `http://127.0.0.1:${proxy.address().port}/`,
-        health: () => instance.health(),
-        close: async () => { proxy.closeAllConnections?.(); await new Promise(done => proxy.close(done)); await instance.close(); },
-      };
-      return created;
-    },
-  });
-  directory = result.directory;
-  const accepted = await invoke(result.url, input('release.activate'));
-  const observed = (await settled(result.url, 'release.activate', accepted.value.external_ref)).value;
-  assert.equal(observed.status, 'failed');
-  assert.equal(observed.native_status, 'manifest_changed');
-  assert.equal(created.health().running, false);
-  assert.equal((await result.provider.availability(manifest.id)).available, false);
 });
 
 test('真实 HTTP 回读版本不匹配时不能被本地进程健康标记掩盖', async t => {

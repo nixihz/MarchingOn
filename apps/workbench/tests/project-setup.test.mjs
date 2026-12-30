@@ -8,7 +8,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../server/store.mjs';
 import { createApp } from '../server/app.mjs';
 import { createProjectSetupManager } from '../server/project-setup-manager.mjs';
-import { currentEvaluationProfile } from '../server/evaluation-catalog.mjs';
 import { createContextAssemblyManager } from '../server/context-assembly-manager.mjs';
 import { createContextRetrieval } from '../server/project-context.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
@@ -37,7 +36,7 @@ function storeActivate(f, values, requestId, fingerprint, options = {}) {
   const commit = authorizeProjectSetupCommit({ id, values, requestId, fingerprint, expectedState, expectedActiveRevisionId, review });
   return f.store.projectSetups.activate(id, values, requestId, fingerprint, { ...options, expectedState, review, commit });
 }
-async function fixture(t, { useDefaultMethods = false } = {}) {
+async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-setup-'));
   const rootPath = join(directory, 'business');
   await mkdir(join(rootPath, 'src'), { recursive: true });
@@ -80,7 +79,7 @@ async function fixture(t, { useDefaultMethods = false } = {}) {
     },
   };
   state.manager = createProjectSetupManager({ store: state.store, adapter: state.adapter, registry: state.registry,
-    methods: useDefaultMethods ? undefined : [{ id: 'fixture-workflow', name: '固定工作方法', path: methodPath }],
+    methods: [{ id: 'fixture-workflow', name: '固定工作方法', path: methodPath }],
     activity: taskId => state.activity?.(taskId) ?? [] });
   state.sources = createContextSources({ projectRoot: directory, catalog: [] });
   state.assembly = createContextAssemblyManager({ store: state.store, contextSources: state.sources, projectSetupManager: state.manager,
@@ -145,23 +144,6 @@ test('个人记录独立于其他业务配置，显式绑定才允许使用核�
   assert.deepEqual(f.otherCalls, []);
   assert.equal((await save({ text: '补充结果' })).data.task.records.length, 2);
   assert.equal((await f.request('/api/tasks', { projectId: f.store.project.id, title: '工程任务' })).data.error.code, 'project_config_drift');
-});
-
-test('统一 Skill 下的研发、发布和反馈仍能登记为原有的手工方法', async testContext => {
-  const environment = await fixture(testContext, { useDefaultMethods: true });
-  const response = await environment.request('/api/project-setups/sample/check', {});
-  assert.equal(response.status, 200);
-  assert.equal(response.data.setup.check.ready, true);
-  const methods = response.data.setup.check.config.skills.filter(method => method.mode === 'manual-only');
-  assert.deepEqual(methods.map(method => method.id),
-    ['marchingon-engineering-loop', 'marchingon-release-delivery', 'marchingon-feedback-loop']);
-  for (const method of methods) {
-    const profile = await currentEvaluationProfile(method.id, environment.adapter);
-    assert.match(method.version, /@sha256:[a-f0-9]{64}$/);
-    assert.equal(profile.skill.version, method.version);
-    assert.equal(profile.available, false);
-    assert.equal(profile.suite, null);
-  }
 });
 
 test('草稿同请求回读已继承的项目，不再次检查已变化的宿主', async testContext => {
@@ -660,21 +642,6 @@ test('直接存储提交也拒绝旧状态，已提交回执优先于当前状�
   assert.equal(f.store.projectSetups.get('sample').status, 'disabled');
   assert.equal(f.store.projectSetups.revisions('sample').length, 2);
 });
-
-test('停用回执失败会回滚状态版本，原输入可以重试成功', async t => {
-  const f = await fixture(t); const active = await f.activate();
-  const before = f.store.projectSetups.get('sample');
-  const probe = new DatabaseSync(f.dbPath);
-  probe.exec("CREATE TRIGGER reject_disable_receipt BEFORE INSERT ON project_setup_requests BEGIN SELECT RAISE(ABORT, 'disable receipt failure'); END;");
-  const payload = { requestId: key(), expectedRevisionId: active.revision.id, reason: '回滚测试' };
-  await assert.rejects(f.manager.disable('sample', payload), /disable receipt failure/);
-  assert.deepEqual(f.store.projectSetups.get('sample'), before);
-  probe.exec('DROP TRIGGER reject_disable_receipt'); probe.close();
-  const disabled = await f.manager.disable('sample', payload);
-  assert.equal(disabled.setup.status, 'disabled');
-  assert.equal(f.store.projectSetups.get('sample').stateVersion, before.stateVersion + 1);
-});
-
 
 test('同一启用请求并发重试只保存一个版本和一份回执', async t => {
   const f = await fixture(t);

@@ -95,9 +95,9 @@ export async function snapshotEngineeringTarget(target) {
   };
 }
 
-export async function publicEngineeringTarget(target) {
+export async function publicEngineeringTarget(target, inspectTarget = inspectEngineeringTarget) {
   let available = true; let error = null;
-  try { await inspectEngineeringTarget(target); } catch (cause) { available = false; error = cause.message; }
+  try { await inspectTarget(target); } catch (cause) { available = false; error = cause.message; }
   return {
     id: target.id, name: target.name, rootPath: target.rootPath, expectedBranch: target.expectedBranch,
     baseHead: target.baseHead, origin: target.origin, actions: target.actions, available, error,

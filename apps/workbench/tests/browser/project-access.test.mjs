@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -102,4 +103,67 @@ test('成员管理可在桌面和窄屏核对变更与历史', async t => {
   await page.getByText('项目权限已撤销').waitFor();
   assert.equal(await page.getByText('权限变更记录').count(), 0);
   assert.deepEqual(errors, []);
+});
+
+test('个人授权移除后仍显示组授权，工作区保护最后负责人', async t => {
+  const f = await start(t, { distDir: process.env.MARCHINGON_WORKSPACE_DIST || fileURLToPath(new URL('../../dist/', import.meta.url)) });
+  const peer = 'hosted-user:e359019c-f108-5628-baa3-fa883bfe4b72';
+  const signature = (path, method, sub) => headersFor(f.signed(path, { htm: method, ...(sub && { sub }), avatar_url: undefined }));
+  async function change(input) {
+    const path = '/api/teams';
+    const response = await fetch(f.url(path), {
+      method: 'POST', body: JSON.stringify({ requestId: randomUUID(), ...input }),
+      headers: { ...signature(path, 'POST'), Origin: hostedOrigin, 'Content-Type': 'application/json', 'X-MarchingOn-Client': 'workbench' },
+    });
+    const data = await response.json();
+    assert.ok(response.ok, JSON.stringify(data.error));
+    return data.teams[0];
+  }
+  let team = await change({ action: 'create', name: '授权验证' });
+  async function update(input) { team = await change({ teamId: team.id, version: team.version, ...input }); }
+  await update({ action: 'addMember', subject: peer, name: '成员乙' });
+  await update({ action: 'saveGroup', name: '复核组', subjects: [peer] });
+  await update({ action: 'createProject', name: '权限核对' });
+  const [project] = team.projects;
+  await update({ action: 'grant', projectId: project.id, kind: 'member', target: peer, role: 'Member' });
+  await update({ action: 'grant', projectId: project.id, kind: 'group', target: team.groups[0].id, role: 'Viewer' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const owner = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const members = f.url(`/tasks?project=${project.id}#members`);
+  const btn = (page, name) => page.getByRole('button', { name, exact: true });
+  for (const [page, sub] of [[owner, undefined], [viewer, peer]]) {
+    page.setDefaultTimeout(8500);
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const { origin, pathname, search } = new URL(request.url());
+      if (origin !== new URL(members).origin) return route.abort();
+      await route.fulfill({ response: await route.fetch({ headers: { ...request.headers(), origin: hostedOrigin,
+        ...(pathname.startsWith('/api/') && signature(pathname + search, request.method(), sub)) } }) });
+    });
+    await page.goto(members);
+  }
+  const sources = viewer.getByRole('list', { name: '我的授权来源' });
+  await sources.getByText('个人授权 · 成员乙 · 成员', { exact: true }).waitFor();
+  await sources.getByText('用户组授权 · 复核组 · 观察者', { exact: true }).waitFor();
+  await owner.getByRole('button', { name: /^调整授权：成员乙/ }).press('Enter');
+  const dialog = owner.getByRole('dialog', { name: '项目授权' });
+  await dialog.getByText(/^成员乙.* · 复核组（观察者）$/).waitFor();
+  await dialog.getByText('本次操作不会修改平台准入或撤销个人 MCP Token。').waitFor();
+  await dialog.getByLabel('项目角色').selectOption('');
+  await btn(dialog, '确认授权').press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await btn(viewer, '重新核对我的权限').press('Enter');
+  await sources.getByText('个人授权 · 成员乙 · 成员', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(await sources.getByRole('listitem').allTextContents(), ['用户组授权 · 复核组 · 观察者']);
+  assert.ok(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await owner.getByRole('button', { name: /^调整授权：平台测试用户/ }).press('Enter');
+  await dialog.getByLabel('项目角色').selectOption('');
+  await btn(dialog, '确认授权').press('Enter');
+  await dialog.getByText(/每个项目须保留至少一名实际负责人/).waitFor();
+  await btn(dialog, '取消').press('Enter');
+  await owner.reload();
+  const ownSources = owner.getByRole('list', { name: '我的授权来源' });
+  await ownSources.getByText(/个人授权 · 平台测试用户 · 负责人/).waitFor();
 });

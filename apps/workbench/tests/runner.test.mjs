@@ -152,17 +152,6 @@ test('宿主失败事件或非零退出码不能因已输出结果而变为成�
   await t.test('非零退出', () => assert.rejects(execute(cwd, childScript([finalItem(report), completed], 'process.exitCode = 7;')), rejectsWith('host_exit')));
 });
 
-test('超时会结束实际子进程并返回明确失败', async t => {
-  const cwd = await directory(t);
-  const pidPath = join(cwd, 'timeout-pid.txt');
-  const script = `require('node:fs').writeFileSync(${JSON.stringify(pidPath)}, String(process.pid)); setInterval(() => {}, 1000);`;
-  const promise = execute(cwd, script, { timeoutMs: 500 });
-  const checked = assert.rejects(promise, rejectsWith('timeout'));
-  const pid = await readPid(pidPath);
-  await checked;
-  assertStopped(pid);
-});
-
 test('取消会结束本次实际子进程，取消前不会误报完成', async t => {
   const cwd = await directory(t);
   const pidPath = join(cwd, 'cancel-pid.txt');

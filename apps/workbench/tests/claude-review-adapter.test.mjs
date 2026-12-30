@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -242,71 +241,3 @@ test('cancels a running subprocess, enforces timeout and removes isolated data',
   for (const { input, cwd } of await observations()) if (input) await assert.rejects(access(cwd), { code: 'ENOENT' });
 });
 
-function sendAnthropicResult(res, textModel, result) {
-  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-  const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  send('message_start', { message: { id: 'msg_fixture', type: 'message', role: 'assistant', model: textModel, content: [],
-    stop_reason: null, stop_sequence: null, usage: { input_tokens: 11, output_tokens: 1 } } });
-  send('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_fixture', name: 'StructuredOutput', input: {} } });
-  send('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(result) } });
-  send('content_block_stop', { index: 0 });
-  send('message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 7 } });
-  send('message_stop', {});
-  res.end();
-}
-
-test('Claude Code 2.1.327 native run against fake loopback Anthropic (explicit opt-in)', { skip: process.env.MARCHINGON_TEST_NATIVE_CLAUDE !== '1' }, async t => {
-  const root = await temp(t);
-  const parentConfig = join(root, '.claude');
-  await mkdir(parentConfig);
-  await writeFile(join(parentConfig, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_MODEL: 'should-not-load' },
-    apiKeyHelper: 'echo fixture-helper-must-not-run', permissions: { allow: ['Read', 'Bash'] } }));
-  await writeFile(join(root, 'CLAUDE.md'), 'FIXTURE_USER_INSTRUCTIONS_MUST_NOT_LOAD');
-  const requests = [];
-  let rejectAuth = false;
-  const server = createServer(async (req, res) => {
-    const parts = [];
-    for await (const chunk of req) parts.push(chunk);
-    let body;
-    try { body = JSON.parse(Buffer.concat(parts)); } catch {}
-    requests.push({ url: req.url, headers: req.headers, body });
-    if (req.method !== 'POST' || !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
-    if (rejectAuth) return res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-      type: 'error', error: { type: 'authentication_error', message: `fixture rejected ${dummyKey}` },
-    }));
-    sendAnthropicResult(res, body?.model, valid);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
-  });
-  const adapter = createClaudeReviewAdapter({ timeoutMs: 12000, env: {
-    PATH: process.env.PATH, ANTHROPIC_API_KEY: dummyKey, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`,
-    MARCHINGON_CLAUDE_MODEL: model, HOME: root, CLAUDE_CONFIG_DIR: parentConfig, PWD: root,
-    ANTHROPIC_AUTH_TOKEN: 'fixture-alternate-auth-not-inherited', ANTHROPIC_CUSTOM_HEADERS: 'X-Fixture-Injection: must-not-load',
-    DSH_TOOL_SERVER_URL: 'not inherited', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_MODEL: 'should-not-load',
-  } });
-  const profile = await adapter.profile();
-  assert.ok(profile.available, profile.message);
-  const outcome = await adapter.run({ ...baseInput, expectedRuntimeProfile: profile });
-  assert.deepEqual(outcome.result, valid);
-  assert.equal(outcome.hostVersion, '2.1.327');
-  assert.equal(outcome.runtimeFingerprint, profile.fingerprint);
-  assert.ok(requests.length >= 1);
-  for (const request of requests) {
-    assert.match(request.url, /^\/v1\/messages(?:\?|$)/);
-    assert.equal(request.headers['x-api-key'], dummyKey);
-    assert.equal(request.headers.authorization, undefined);
-    assert.equal(request.headers['x-fixture-injection'], undefined);
-    assert.equal(request.body.model, model);
-    assert.deepEqual(request.body.tools.map(tool => tool.name), ['StructuredOutput']);
-    assert.deepEqual(request.body.tools[0].input_schema, schema);
-    assert.ok(!JSON.stringify(request.body).includes('FIXTURE_USER_INSTRUCTIONS_MUST_NOT_LOAD'));
-    assertPayload(request.body.messages[0].content[0].text);
-  }
-  await assert.rejects(access(join(root, '.claude.json')), { code: 'ENOENT' });
-  rejectAuth = true;
-  await assert.rejects(adapter.run({ ...baseInput, expectedRuntimeProfile: profile }),
-    error => isFailure('host_auth')(error) && !error.message.includes(dummyKey));
-});

@@ -35,6 +35,7 @@ export function createProjectSetupManager({ store, adapter,
   registry = { list: listRegisteredProjects, describe: describeRegisteredProject, tools: resolveRegisteredEngineeringTools },
   methods = workflowMethods(),
   activity = () => [], projectChecks = () => null,
+  inspectTarget = inspectEngineeringTarget,
 } = {}) {
   const records = store.projectSetups;
   async function inspect(id, proposedChecks = null) {
@@ -95,7 +96,7 @@ export function createProjectSetupManager({ store, adapter,
       tools.push({ ...tool, identity });
     }
     try {
-      const observed = await inspectEngineeringTarget({ id: descriptor.engineering.targetId, rootPath: descriptor.rootPath,
+      const observed = await inspectTarget({ id: descriptor.engineering.targetId, rootPath: descriptor.rootPath,
         expectedBranch: descriptor.engineering.expectedBranch, baseHead: descriptor.engineering.baseHead });
       checks.push({ ...item('engineering-target', '工程代码现场', 'ready',
         '已核实登记目录是仓库根目录、当前分支一致且包含登记基线；没有执行工程动作。'), observed });

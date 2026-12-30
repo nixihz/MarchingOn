@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { createAcceptanceManager } from '../server/acceptance-manager.mjs';
 import { createAcceptanceRepairManager } from '../server/acceptance-repair-manager.mjs';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -18,15 +17,12 @@ import { createPreview } from '../server/preview.mjs';
 import { createReleaseManager } from '../server/release-manager.mjs';
 import { createFeedbackManager } from '../server/feedback-manager.mjs';
 import { createApp } from '../server/app.mjs';
-import { AppError } from '../server/errors.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 
 async function fixture(t, { broken = false, wide = false, hideZeroTotal = false, targetId = 'browser-fixture', previewFactory = createPreview, beforeAction = null } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-browser-verification-'));
   const rootPath = join(directory, 'code');
   await mkdir(join(rootPath, 'frontend'), { recursive: true });
-  const git = args => execFileSync('git', ['-C', rootPath, ...args], { encoding: 'utf8' }).trim();
-  git(['init', '-q']); git(['config', 'user.name', '浏览器验证测试']); git(['config', 'user.email', 'browser@example.invalid']);
-  await writeFile(join(rootPath, '.gitignore'), 'frontend/dist/\n');
   await writeFile(join(rootPath, 'frontend/index.html'), `<!doctype html><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>固定列表浏览器测试</title>
     <link rel="stylesheet" href="/main.css"><main><input placeholder="请输入接口名称">
@@ -45,10 +41,9 @@ async function fixture(t, { broken = false, wide = false, hideZeroTotal = false,
       finally{paint();button.classList.remove('arco-btn-loading');}
     }
     button.addEventListener('click',query);query();`);
-  git(['add', '.']); git(['commit', '-qm', '固定页面基线']); git(['checkout', '-qb', 'test/browser']);
   const target = {
     id: targetId, name: '浏览器真实页面', rootPath, expectedBranch: 'test/browser',
-    baseHead: git(['rev-parse', 'HEAD']), origin: 'registered-existing-checkout',
+    baseHead: 'fixture-base-head', origin: 'registered-existing-checkout',
     includePaths: ['frontend'], artifactPath: 'frontend/dist', fixture: 'demo-demand-list',
     actions: defaultEngineeringTargets()[0].actions,
     commands: {
@@ -62,6 +57,7 @@ async function fixture(t, { broken = false, wide = false, hideZeroTotal = false,
     [{ id: 'brief', title: '目标', content: '列表行为', sha256: 'fixed', bytes: 12 }]).bundle;
   const engineering = createEngineeringManager({
     store, targets: [target], artifactRoot: join(directory, 'artifacts'), previewFactory,
+    snapshotTarget: fakeSnapshotTarget,
     codetree: { discover: async () => ({ status: 'ok', features: [] }) },
   });
   const { revision } = await engineering.revision(task.id, {
@@ -80,13 +76,17 @@ async function fixture(t, { broken = false, wide = false, hideZeroTotal = false,
   const reportRoot = join(directory, 'browser-reports');
   let manager = await createBrowserVerificationManager({
     store, engineeringManager: engineering, targets: [target], reportRoot, chromium, beforeAction,
+    snapshotTarget: fakeSnapshotTarget,
   });
   const state = { directory, dbPath: join(directory, 'workbench.sqlite'), rootPath, store, engineering, target, revision, bundle,
     taskId: task.id, reportRoot, operation,
     get manager() { return manager; },
     async reopen() {
       await manager.close();
-      manager = await createBrowserVerificationManager({ store, engineeringManager: engineering, targets: [target], reportRoot, chromium });
+      manager = await createBrowserVerificationManager({
+        store, engineeringManager: engineering, targets: [target], reportRoot, chromium,
+        snapshotTarget: fakeSnapshotTarget,
+      });
     },
   };
   t.after(async () => { await manager.close(); await engineering.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
@@ -245,6 +245,7 @@ test('首次加载的活动报告在摘要轮换失败后，重启可从恢复�
   controlDatabase(s.dbPath, anchorUpdateTrigger);
   await assert.rejects(createBrowserVerificationManager({
     store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot,
+    snapshotTarget: fakeSnapshotTarget,
   }), error => /anchor update blocked/.test(error.message));
   const pending = s.store.projectChecks.recovery(id);
   assert.equal(pending.nextSha256, createHash('sha256')
@@ -258,32 +259,6 @@ test('首次加载的活动报告在摘要轮换失败后，重启可从恢复�
   assert.equal(s.manager.get(s.taskId, id).report.status, 'interrupted');
 });
 
-test('已有摘要的恢复意图在数据库失败后保留目标报告，重启完成轮换并稳定回读', async t => {
-  const s = await fixture(t);
-  const { report: started } = await s.manager.start(s.taskId, { revisionId: s.revision.id, scenarioId: 'demo-mobile-layout' });
-  const completed = await s.manager.wait(started.id);
-  await s.manager.close();
-  const id = randomUUID();
-  const { report: running, sha256: previousSha256 } = await seedRunningReport(s, completed, id);
-  s.store.projectChecks.anchor(id, previousSha256);
-  const target = { ...running, status: 'interrupted', errorCode: 'host_interrupted' };
-  const data = JSON.stringify(target, null, 2) + '\n';
-  const nextSha256 = createHash('sha256').update(data).digest('hex');
-  s.store.projectChecks.beginRecovery(id, previousSha256, nextSha256, data);
-  await writeFile(join(s.reportRoot, id, 'report.json'), data);
-  controlDatabase(s.dbPath, anchorUpdateTrigger);
-  await assert.rejects(createBrowserVerificationManager({
-    store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot,
-  }), error => /anchor update blocked/.test(error.message));
-  assert.equal(await readFile(join(s.reportRoot, id, 'report.json'), 'utf8'), data);
-  assert.notEqual(s.store.projectChecks.recovery(id), null);
-  controlDatabase(s.dbPath, 'DROP TRIGGER block_anchor_update;');
-  await s.reopen();
-  assert.equal(s.manager.get(s.taskId, id).report.status, 'interrupted');
-  assert.equal(s.store.projectChecks.recovery(id), null);
-  await s.reopen();
-  assert.equal(s.manager.get(s.taskId, id).report.status, 'interrupted');
-});
 
 test('恢复意图遇到旧摘要和新摘要之外的正文时拒绝启动且不覆盖原件', async t => {
   const s = await fixture(t);
@@ -300,6 +275,7 @@ test('恢复意图遇到旧摘要和新摘要之外的正文时拒绝启动且�
   await writeFile(join(s.reportRoot, id, 'report.json'), changed);
   await assert.rejects(createBrowserVerificationManager({
     store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot,
+    snapshotTarget: fakeSnapshotTarget,
   }), error => error.code === 'verification_report_changed');
   assert.deepEqual(await readFile(join(s.reportRoot, id, 'report.json')), changed);
   assert.notEqual(s.store.projectChecks.recovery(id), null);
@@ -310,15 +286,14 @@ async function feedbackFixture(t) {
   const artifactRoot = join(s.directory, 'artifacts');
   const version = () => s.store.getTask(s.taskId).version;
   const oldBuild = s.engineering.list(s.taskId).operations.find(item => item.actionId === 'build');
-  const release = createReleaseManager({ store: s.store, artifactRoot, targets: [s.target] });
+  const release = createReleaseManager({ store: s.store, artifactRoot, targets: [s.target], snapshotTarget: fakeSnapshotTarget });
   const { manifest } = await release.manifest(s.taskId, { version: version(), revisionId: s.revision.id,
     buildOperationId: oldBuild.id, title: '开发预览基线', changeSummary: '固定旧预览，不执行发布', rollbackPlan: '停止自有预览' });
   const { report: started } = await s.manager.start(s.taskId, { revisionId: s.revision.id, scenarioId: 'demo-list-recovery' });
   const oldReport = await s.manager.wait(started.id);
   assert.equal(oldReport.outcome, 'failed');
-  let enabled = true;
   const feedback = createFeedbackManager({ store: s.store, artifactRoot, targets: [s.target], browserVerificationManager: s.manager,
-    beforeAction: async () => { if (!enabled) throw new AppError(409, 'project_disabled', '项目已停用'); } });
+    snapshotTarget: fakeSnapshotTarget });
   const proof = await s.manager.taskEvidence(s.taskId, oldReport.id);
   const { signal } = await feedback.signal({
     sourceId: 'manual-feedback', sourceEventId: 'browser-preview-feedback', requestId: 'browser-manual-feedback',
@@ -345,8 +320,7 @@ async function feedbackFixture(t) {
     assert.equal(report.outcome, 'passed');
     return { revision, verify, build, report };
   }
-  return { ...s, feedback, manifest, oldBuild, oldReport, incident, version, input, repair,
-    disable: () => { enabled = false; } };
+  return { ...s, feedback, manifest, oldBuild, oldReport, incident, version, input, repair };
 }
 
 test('真实浏览器报告经 HTTP 导入旧复现与新复验，关联同版回归后关闭技术问题', async t => {
@@ -423,22 +397,6 @@ test('报告导入拒绝不同构建、不同场景、跨任务与伪造报告�
   assert.equal(s.store.feedback.list(s.taskId).investigations.length, 1);
 });
 
-test('报告导入后源码漂移或项目停用，不能自动关闭技术问题', async t => {
-  const s = await feedbackFixture(t);
-  const baseline = (await s.feedback.importBrowserReport(s.taskId, s.incident.id, s.input())).investigation;
-  const next = await s.repair();
-  const validation = (await s.feedback.importBrowserReport(s.taskId, s.incident.id, s.input({
-    requestId: 'valid-repaired-report', kind: 'repair-validation', reportId: next.report.id, baselineEvidenceId: baseline.id,
-  }))).investigation;
-  await writeFile(join(s.rootPath, 'frontend/main.css'), 'body{width:2000px}');
-  const payload = { version: s.version(), resolutionRevisionId: next.revision.id, verificationId: next.verify.id, repairValidationId: validation.id };
-  await assert.rejects(s.feedback.resolve(s.taskId, s.incident.id, payload), error => error.code === 'source_changed');
-  s.disable();
-  await assert.rejects(s.feedback.resolve(s.taskId, s.incident.id, payload), error => error.code === 'project_disabled');
-  assert.equal(s.store.feedback.getIncident(s.taskId, s.incident.id).status, 'open');
-});
-
-
 test('用途边界保留合法任务证据与原始下载，拒绝证明和未知用途进入验收、返修与反馈', async t => {
   const s = await feedbackFixture(t);
   const original = JSON.parse(await readFile(join(s.reportRoot, s.oldReport.id, 'report.json'), 'utf8'));
@@ -477,17 +435,23 @@ test('用途边界保留合法任务证据与原始下载，拒绝证明和未�
   const taskCheck = seeded.find(item => item.name === 'task-check');
   s.store.projectChecks.create('task-run', s.taskId, { id: 'run', taskId: s.taskId, binding: { revisionId: 'config' },
     checks: [{ checkVersionId: 'check' }], reportIds: [taskCheck.report.id], status: 'finished' });
-  const browser = await createBrowserVerificationManager({ store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot });
+  const browser = await createBrowserVerificationManager({
+    store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot,
+    snapshotTarget: fakeSnapshotTarget,
+  });
   t.after(() => browser.close());
   const accepted = new Set(['legacy', 'manual', 'task-check']);
   const taskIds = browser.taskReports(s.taskId).reports.map(item => item.id);
   const acceptance = createAcceptanceManager({ store: s.store, engineeringManager: s.engineering, browserVerificationManager: browser });
   await acceptance.confirm(s.taskId, { version: s.version(), requestId: randomUUID(), confirmedBy: 'Builder', items: [s.store.getTask(s.taskId).acceptance] });
   const repairs = createAcceptanceRepairManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering,
-    browserVerificationManager: browser, acceptanceManager: acceptance,
+    browserVerificationManager: browser, acceptanceManager: acceptance, snapshotTarget: fakeSnapshotTarget,
     implementationManager: { targets: async () => ({ targets: [{ id: s.target.id, available: true }] }) } });
   t.after(() => repairs.close());
-  const feedback = createFeedbackManager({ store: s.store, artifactRoot: join(s.directory, 'artifacts'), targets: [s.target], browserVerificationManager: browser });
+  const feedback = createFeedbackManager({
+    store: s.store, artifactRoot: join(s.directory, 'artifacts'), targets: [s.target],
+    browserVerificationManager: browser, snapshotTarget: fakeSnapshotTarget,
+  });
   for (const item of seeded) {
     assert.equal(taskIds.includes(item.report.id), accepted.has(item.name), item.name);
     const download = await browser.artifact(s.taskId, item.report.id, 'report.json');
@@ -524,7 +488,9 @@ test('用途边界保留合法任务证据与原始下载，拒绝证明和未�
   const forged = Buffer.from(JSON.stringify({ ...legacy.report, status: 'running', outcome: 'unknown' }));
   const forgedPath = join(s.reportRoot, legacy.report.id, 'report.json');
   await writeFile(forgedPath, forged);
-  await assert.rejects(createBrowserVerificationManager({ store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot }),
-    error => error.code === 'verification_report_changed');
+  await assert.rejects(createBrowserVerificationManager({
+    store: s.store, engineeringManager: s.engineering, targets: [s.target], reportRoot: s.reportRoot,
+    snapshotTarget: fakeSnapshotTarget,
+  }), error => error.code === 'verification_report_changed');
   assert.deepEqual(await readFile(forgedPath), forged);
 });

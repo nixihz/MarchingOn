@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkFixture } from './project-check-fixture.mjs';
+import { fakeSnapshotTarget } from './helpers/fake-snapshot.mjs';
 import { createProjectCheckManager } from '../server/project-check-manager.mjs';
 import { createAcceptanceManager } from '../server/acceptance-manager.mjs';
 import { checkDigest } from '../server/project-check-store.mjs';
@@ -22,7 +23,7 @@ async function source(t) {
   const auth = { failure: { kind: 'browser', id: s.broken.id, record: s.broken }, checklistId: 'fixed-checklist', itemId: 'clear-results', itemText: '错误后清空旧列表' };
   const repair = s.store.acceptanceRepairs.create(s.taskId, { version: s.store.getTask(s.taskId).version, requestId: randomUUID(), revisionId: s.revision.id }, auth, s.fixed.digest, 'fixed').record;
   s.store.acceptanceRepairs.update(repair.id, item => { item.state = { kind: 'finished', outcome: 'ready_for_acceptance' }; item.finishedAt = new Date().toISOString(); item.rounds = [{ revisionId: s.fixed.id, browserReportIds: [s.fixedReport.id] }]; });
-  s.checks = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager });
+  s.checks = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager, snapshotTarget: fakeSnapshotTarget });
   s.repairId = repair.id;
   s.propose = () => s.checks.propose(s.taskId, { repairId: s.repairId, requestId: randomUUID() });
   s.prove = async candidate => s.checks.waitProof((await s.checks.prove(candidate.id, { requestId: randomUUID() })).proof.id);
@@ -158,7 +159,7 @@ test('证明准备期间停止或宿主恢复均不启动浏览器，原请求�
       stopping = s.checks.stopProof(candidate.id, started.proof.id, { requestId: randomUUID() });
       assert.equal(s.store.projectChecks.get(started.proof.id).status, 'stopping');
     } else {
-      recovered = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager });
+      recovered = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager, snapshotTarget: fakeSnapshotTarget });
       assert.equal(recovered.receipt(requestId).receipt.result.outcome, 'unknown');
     }
     release(); if (stopping) await stopping;
@@ -183,7 +184,7 @@ test('项目检查候选拒绝证明或未知用途作为失败来源和修复�
     }
   }
   await s.checks.close(); await s.reopen();
-  s.checks = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager });
+  s.checks = createProjectCheckManager({ store: s.store, targets: [s.target], engineeringManager: s.engineering, browserVerificationManager: s.manager, snapshotTarget: fakeSnapshotTarget });
   for (const { side, report } of badReports) {
     const authorization = { failure: { kind: 'browser', id: side === 'broken' ? report.id : s.broken.id, record: s.broken },
       checklistId: 'fixed-checklist', itemId: 'clear-results', itemText: '错误后清空旧列表' };

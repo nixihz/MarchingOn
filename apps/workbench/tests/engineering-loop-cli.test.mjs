@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm, mkdir, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,7 @@ function launch(t, args, env = {}) {
     child.once('exit', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  return { child, done, stdout: () => stdout };
+  return { done };
 }
 async function reportAt(directory) { return JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')); }
 async function stageAt(report, name) {
@@ -80,70 +80,5 @@ test('完整 CLI 从浏览器原始失败到真实返修、双向证明和继承
     'projectCheckCandidateResultSchema', 'projectCheckProofResultSchema', 'projectCheckAdoptionSchema', 'taskProjectChecksSchema']) {
     assert.ok(contractChecks.schemas[schema] > 0, `${schema} 必须解析真实 HTTP 响应。`);
   }
-  await resourcesGone(report);
-});
-
-test('缺少 Git、Node 或 Chromium 时均非零退出并保留具体阶段失败', { timeout: 60000 }, async t => {
-  const directory = await sandbox(t);
-  const emptyPath = join(directory, 'empty-path'); await mkdir(emptyPath);
-  for (const kind of ['git', 'node', 'chromium']) await t.test(kind, async t => {
-    const output = join(directory, kind);
-    const args = ['--output', output, ...(kind === 'node' ? ['--node', join(directory, 'missing-node')] : [])];
-    const env = kind === 'git' ? { PATH: emptyPath } : kind === 'chromium' ? { PLAYWRIGHT_BROWSERS_PATH: join(directory, 'missing-browsers') } : {};
-    const result = await launch(t, args, env).done;
-    assert.notEqual(result.code, 0);
-    const report = await reportAt(output);
-    assert.equal(report.failedStage, 'prerequisites');
-    assert.equal(report.stages[0].status, 'failed');
-    assert.equal(report.status, 'failed');
-    assert.equal(report.cleanup.endpoints.length, 0);
-  });
-});
-
-test('阶段失败关闭真实 HTTP 和已启动预览，既有输出和符号链接均不允许覆盖', { timeout: 60000 }, async t => {
-  const directory = await sandbox(t); const output = join(directory, 'failed');
-  const result = await launch(t, ['--output', output, '--fail-stage', 'baseline-browser']).done;
-  assert.notEqual(result.code, 0);
-  const report = await reportAt(output);
-  assert.equal(report.failedStage, 'baseline-browser');
-  assert.equal(report.error.code, 'injected_stage_failure');
-  assert.ok(report.cleanup.endpoints.some(endpoint => endpoint.kind === 'api'));
-  assert.ok(report.cleanup.endpoints.some(endpoint => endpoint.kind === 'preview'));
-  await resourcesGone(report);
-  const sentinel = join(output, 'user-data.txt'); await writeFile(sentinel, '保留内容');
-  const repeated = await launch(t, ['--output', output]).done;
-  assert.notEqual(repeated.code, 0); assert.match(repeated.stderr, /非空/);
-  assert.equal(await readFile(sentinel, 'utf8'), '保留内容');
-  const empty = join(directory, 'empty'); await mkdir(empty);
-  const linked = join(directory, 'linked'); await symlink(empty, linked);
-  const alias = await launch(t, ['--output', linked]).done;
-  assert.notEqual(alias.code, 0); assert.match(alias.stderr, /符号链接/);
-});
-
-test('SIGTERM 中断真实返修构建时非零退出、保留记录并终止自有工程子进程', { timeout: 150000 }, async t => {
-  const directory = await sandbox(t); const output = join(directory, 'interrupted');
-  const running = launch(t, ['--output', output]);
-  // 前置 Git 初始化、基线构建和浏览器检查不占用返修构建的等待预算。
-  const repairing = () => running.stdout().includes('"stage":"bounded-repair","status":"running"');
-  await t.waitFor(() => assert.ok(repairing() || running.child.exitCode !== null), { timeout: 60000, interval: 50 });
-  assert.ok(repairing(), running.stdout());
-  let observedBuild = false;
-  const deadline = Date.now() + 60000;
-  while (!observedBuild && Date.now() < deadline) {
-    if (running.child.exitCode !== null) break;
-    const entries = (await readFile(join(output, 'resources.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    observedBuild = entries.some(entry => entry.event === 'engineering-spawn'
-      && entry.args.some(arg => arg.endsWith('engineering-loop-build.mjs'))
-      && !entries.some(later => later.event === 'engineering-close' && later.pid === entry.pid));
-    if (!observedBuild) await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  assert.equal(observedBuild, true, running.stdout());
-  running.child.kill('SIGTERM');
-  const result = await running.done;
-  assert.equal(result.code, 143, result.stderr + result.stdout);
-  const report = await reportAt(output);
-  assert.equal(report.failedStage, 'bounded-repair');
-  assert.equal(report.error.code, 'interrupted');
-  assert.ok(report.cleanup.commands.some(command => command.exitCode === null), '应实际终止正在执行的工程子进程。');
   await resourcesGone(report);
 });

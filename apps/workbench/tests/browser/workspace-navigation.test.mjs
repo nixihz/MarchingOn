@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,17 +12,44 @@ import { createApp } from '../../server/app.mjs';
 import { createProjectSetupManager } from '../../server/project-setup-manager.mjs';
 import { openStore } from '../../server/store.mjs';
 import { withActor } from '../../server/task-access.mjs';
+import { headersFor, hostedOrigin, start } from '../hosted-identity-fixture.mjs';
 
-async function startWorkbench(t, { hosted = false, initialTask } = {}) {
+// 按是否托管缓存构建产物，避免同一文件内反复执行 Vite 构建（hosted 使用 hosted 模式）。
+const distCache = new Map();
+test.after(async () => {
+  for (const entry of distCache.values()) {
+    await entry.ready.catch(() => {});
+    await rm(entry.directory, { recursive: true, force: true });
+  }
+  distCache.clear();
+});
+
+async function resolveDistDir(root, hosted) {
+  const externalDist = hosted ? '' : process.env.MARCHINGON_WORKSPACE_DIST;
+  if (externalDist) return externalDist;
+  const key = hosted ? 'hosted' : 'local';
+  if (!distCache.has(key)) {
+    const directory = await mkdtemp(join(tmpdir(), `marchingon-workspace-dist-${key}-`));
+    const distDir = join(directory, 'dist');
+    distCache.set(key, {
+      directory,
+      distDir,
+      ready: build({
+        root, configFile: join(root, 'vite.config.ts'), mode: hosted ? 'hosted' : undefined,
+        logLevel: 'error', build: { outDir: distDir },
+      }),
+    });
+  }
+  const cached = distCache.get(key);
+  await cached.ready;
+  return cached.distDir;
+}
+
+async function startWorkbench(t, { hosted = false, initialTask, runManager } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'marchingon-workspace-ui-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const root = fileURLToPath(new URL('../../', import.meta.url));
-  const externalDist = hosted ? '' : process.env.MARCHINGON_WORKSPACE_DIST;
-  const distDir = externalDist || join(directory, 'dist');
-  if (!externalDist) {
-    await build({ root, configFile: join(root, 'vite.config.ts'), mode: hosted ? 'hosted' : undefined,
-      logLevel: 'error', build: { outDir: distDir } });
-  }
+  const distDir = await resolveDistDir(root, hosted);
   const store = openStore({ projectRoot: directory, dbPath: join(directory, 'workbench.sqlite') });
   const addTask = title => store.createTask({ projectId: store.project.id, title, goal: '让任务可继续推进', acceptance: '原任务仍可访问' });
   addTask('验证列表返回位置');
@@ -29,7 +57,7 @@ async function startWorkbench(t, { hosted = false, initialTask } = {}) {
   for (let index = 1; index <= 16; index++) addTask(`额外任务 ${index}`);
   const selected = initialTask ? store.createTask({ projectId: store.project.id, ...initialTask }) : store.listTasks().at(-1);
   const projectSetupManager = createProjectSetupManager({ store, registry: { list: () => [] } });
-  const server = createApp({ store, distDir, projectSetupManager });
+  const server = createApp({ store, distDir, projectSetupManager, runManager });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -43,41 +71,67 @@ async function startWorkbench(t, { hosted = false, initialTask } = {}) {
   return { browser, selected, url, store };
 }
 
-test('已归档筛选可叠加编号搜索、打开详情并切回全部', async t => {
-  const { browser, selected, url, store } = await startWorkbench(t);
+test('编辑 Issue 标为已完成，刷新后可单独筛选并重新推进', async t => {
+  const { browser, selected, url } = await startWorkbench(t);
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
-  const filter = name => page.getByRole('button', { name, exact: true });
-  const search = page.getByRole('searchbox', { name: '搜索 Issue' });
-  const rows = page.locator('.task-row');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const row = page.locator('.task-row').filter({ hasText: selected.title });
+  const changeStatus = async label => {
+    await button('编辑 Issue').click();
+    const dialog = page.getByRole('dialog', { name: '编辑 Issue' });
+    await dialog.getByLabel('Issue 状态').selectOption({ label });
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
   await page.goto(`${url}/tasks`);
-  await filter('已归档').click();
-  await page.getByText('暂无已归档 Issue。').waitFor();
-  store.patchTask(selected.id, { version: selected.version, status: 'archived' });
-  const tasks = store.listTasks();
-  const unarchived = tasks.find(task => task.status !== 'archived');
+  await row.click();
+  await changeStatus('已完成');
   await page.reload();
-  await filter('已归档').click();
-  await rows.first().waitFor();
-  assert.equal(await rows.count(), 1);
-  assert.equal(await rows.locator('.status').innerText(), '已归档');
-  await search.fill(`#${unarchived.taskNumber}`);
-  await page.getByText('没有符合条件的 Issue。').waitFor();
-  await search.fill(`#${selected.taskNumber}`);
-  await rows.click();
-  await page.getByRole('heading', { name: selected.title, exact: true }).waitFor();
-  await search.fill('');
-  await page.setViewportSize({ width: 320, height: 800 });
-  await page.getByRole('button', { name: '返回 Issue 列表', exact: true }).click();
-  assert.equal(await filter('已归档').getAttribute('aria-pressed'), 'true');
-  assert.ok(await page.locator('.filters').evaluate(el => el.scrollWidth <= el.clientWidth));
-  assert.ok(await rows.locator('.status').evaluate(el => {
-    const style = getComputedStyle(el);
-    return parseFloat(style.borderRadius) >= el.offsetHeight / 2 && style.whiteSpace === 'nowrap'
-      && el.parentElement.scrollWidth <= el.parentElement.clientWidth;
-  }));
-  await filter('全部').click();
-  assert.equal(await rows.count(), tasks.length);
+  await button('已完成').click();
+  await row.waitFor();
+  assert.deepEqual(await row.locator('.status').allTextContents(), ['已完成', '待验收']);
+  await button('进行中').click();
+  assert.equal(await row.count(), 0);
+  await button('已完成').click();
+  await row.click();
+  await changeStatus('进行中');
+  await button('进行中').click();
+  assert.equal(await row.locator('.status').innerText(), '进行中');
+});
+
+test('工作记录在收起时展示最新成果与待跟进，展开后补充其余原记录', async t => {
+  const { browser, url, store } = await startWorkbench(t);
+  const record = payload => withActor('local-operator', () => store.work.record({ project: store.project.id, ...payload }));
+  const { task } = await record({
+    requestId: 'history-first', title: '验证工作记录阅读体验', goal: '核对发布条件',
+    kind: 'artifact', text: '已核对手册中的发布条件。', reference: 'docs/release.md',
+  });
+  const scope = { taskId: task.id, scopeVersion: task.scopeVersion };
+  await record({ ...scope, requestId: 'history-progress', kind: 'progress', text: '已准备构建环境，见 [日志](./build.log)。' });
+  await record({ ...scope, requestId: 'history-second', kind: 'artifact',
+    text: '已完成测试构建。', reference: 'commit ' + 'a'.repeat(120) });
+  await record({ ...scope, requestId: 'history-third', kind: 'next_step', text: '等待业务验收。', attention: 'acceptance' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${url}/#task=${task.id}`);
+  const section = page.getByRole('region', { name: '工作记录' });
+  await section.waitFor();
+  assert.equal(await section.getByText('已完成测试构建。', { exact: true }).isVisible(), true);
+  assert.equal(await section.getByText('等待业务验收。', { exact: true }).isVisible(), true);
+  const toggle = section.locator('summary');
+  assert.equal(await section.getByText('已核对手册中的发布条件。', { exact: true }).isVisible(), false);
+  await toggle.focus();
+  await toggle.press('Enter');
+  assert.equal(await section.getByText('已完成测试构建。', { exact: true }).isVisible(), true);
+  assert.equal(await section.getByText('已完成测试构建。', { exact: true }).count(), 1);
+  assert.equal(await section.getByText('已核对手册中的发布条件。', { exact: true }).isVisible(), true);
+  assert.equal(await section.getByText('等待业务验收。', { exact: true }).count(), 1);
+  assert.deepEqual(await section.locator('.work-record-timeline .work-record-text').allTextContents(),
+    ['已准备构建环境，见 [日志](./build.log)。', '已核对手册中的发布条件。']);
+  await page.setViewportSize({ width: 320, height: 850 });
+  assert.equal(await section.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+  await toggle.press('Enter');
+  assert.equal(await section.getByText('已核对手册中的发布条件。', { exact: true }).isVisible(), false);
 });
 
 test('仅个人任务可删除，取消或版本冲突保留任务，窄屏确认后返回列表', async t => {
@@ -406,4 +460,169 @@ test('重型面板首次打开才加载脚本，加载失败后仍可切换阶�
   await page.getByRole('alert').filter({ hasText: '暂时无法显示这里的内容' }).waitFor();
   await page.getByRole('tab', { name: '推进', exact: true }).click();
   await overview.waitFor();
+});
+
+test('人工完成前显示具体待验收项，刷新仍可从待处理找到并核对原状态', async t => {
+  const { browser, url, store } = await startWorkbench(t);
+  const record = payload => withActor('local-operator', () => store.work.record({
+    project: store.project.id, requestId: crypto.randomUUID(), ...payload }));
+  const first = await record({ title: '渠道筛选复核', goal: '验证状态与验收', kind: 'next_step', attention: 'acceptance', text: '核对停用渠道' });
+  const { task } = first;
+  const ref = { taskId: task.id, scopeVersion: task.scopeVersion };
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8500);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const row = page.locator('.task-row').filter({ hasText: task.title });
+  await page.goto(url + '/#task=' + task.id);
+  await button('编辑 Issue').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Issue 状态').selectOption('completed');
+  await dialog.getByRole('alert').filter({ hasText: '核对停用渠道' }).waitFor();
+  await button('保存').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await button('待处理').click();
+  await row.click();
+  assert.deepEqual(await row.locator('.status').allTextContents(), ['已完成', '待验收']);
+  const section = page.getByRole('region', { name: '工作记录' });
+  await section.getByText('核对停用渠道', { exact: true }).waitFor();
+  if (process.env.MO_ACCEPTANCE_SCREENSHOT) await page.screenshot({ path: process.env.MO_ACCEPTANCE_SCREENSHOT });
+  const failed = await record({ ...ref, kind: 'correction', replaces: first.recordId, resolved: true, reason: '负责人反馈',
+    text: '停用渠道仍然可选', acceptanceResult: 'failed' });
+  await page.reload();
+  await section.getByText(/验收未通过 · 停用渠道仍然可选/).waitFor();
+  const retry = await record({ ...ref, kind: 'next_step', attention: 'acceptance', recheckOf: failed.recordId, text: '复核停用渠道' });
+  await record({ ...ref, kind: 'correction', replaces: retry.recordId, resolved: true,
+    text: '已隐藏', reason: '负责人确认', acceptanceResult: 'passed' });
+  await page.reload();
+  await button('待处理').click();
+  assert.equal(await row.count(), 0);
+  await button('已完成').click();
+  assert.deepEqual(await row.locator('.status').allTextContents(), ['已完成']);
+});
+
+test('空项目到试读按角色给入口，390 像素下读取失败可重试且切项目不继承资料', async t => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const distDir = await resolveDistDir(root, true);
+  const f = await start(t, { distDir });
+  const peer = 'hosted-user:e359019c-f108-5628-baa3-fa883bfe4b72';
+  const api = async (path, data) => {
+    const method = data ? 'POST' : 'GET';
+    const response = await fetch(f.url(path), { method, headers: { ...headersFor(f.signed(path, { htm: method })),
+      Origin: hostedOrigin, 'X-MarchingOn-Client': 'workbench', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const result = await response.json();
+    assert.equal(response.ok, true, JSON.stringify(result.error));
+    return result;
+  };
+  let { teams: [team] } = await api('/api/teams', { action: 'create', name: '首次接入', requestId: randomUUID() });
+  async function change(command) {
+    team = (await api('/api/teams', { ...command, teamId: team.id, version: team.version, requestId: randomUUID() })).teams[0];
+  }
+  await change({ action: 'addMember', subject: peer, name: '成员乙' });
+  await change({ action: 'saveGroup', name: '复核组', subjects: [peer] });
+  await change({ action: 'createProject', name: '待补充项目' });
+  await change({ action: 'createProject', name: '资料已就绪' });
+  const [empty, ready] = team.projects;
+  await change({ action: 'grant', projectId: ready.id, kind: 'member', target: peer, role: 'Viewer' });
+  await change({ action: 'grant', projectId: ready.id, kind: 'group', target: team.groups[0].id, role: 'Viewer' });
+  await api(`/api/mono/${ready.id}?project=${ready.id}`, { base: 1, manual: [{ id: 'overview', summary: '可读规则', scope: '订单', content: '保留历史渠道编号。' }] });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const page of [desktop, phone]) page.setDefaultTimeout(8500);
+  let fail = true;
+  let retries = 0;
+  let writes = 0;
+  async function gateway(page, sub) {
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const { origin, pathname, search } = new URL(request.url());
+      if (origin !== new URL(f.url('/')).origin) return route.abort();
+      const isApi = pathname.startsWith('/api/');
+      if (isApi && request.method() !== 'GET') writes++;
+      if (sub && pathname === `/api/mono/${ready.id}`) {
+        retries++;
+        if (fail) return route.fulfill({ status: 503, json: { error: { message: '隔离实例暂不可读' } } });
+      }
+      const signed = isApi ? headersFor(f.signed(pathname + search, { htm: request.method(), ...(sub && { sub }), avatar_url: undefined })) : {};
+      const headers = { ...request.headers(), ...signed, origin: hostedOrigin };
+      await route.fulfill({ response: await route.fetch({ headers }) });
+    });
+  }
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  await gateway(desktop);
+  const responses = [];
+  desktop.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    responses.push(`${response.status()} ${path}`);
+  });
+  desktop.on('pageerror', error => responses.push(error.message));
+  await desktop.goto(f.url(`/tasks?project=${empty.id}`));
+  await desktop.getByRole('heading', { name: '先准备项目资料' }).waitFor().catch(async error => {
+    throw new Error([error.message, ...responses, await desktop.locator('body').innerText()].join('\n'));
+  });
+  if (process.env.MO_GUIDANCE_DESKTOP) await desktop.screenshot({ path: process.env.MO_GUIDANCE_DESKTOP });
+  await button(desktop, '前往补充资料').press('Enter');
+  await button(desktop, '补充项目规则').waitFor();
+  await desktop.goto(f.url(`/agents?project=${empty.id}`));
+  await desktop.getByText('当前项目使用已发布资料。可以接入外部 Agent，本工作台未为此项目配置执行宿主。').waitFor();
+  await desktop.reload();
+  await desktop.getByRole('heading', { name: 'Agent 接入', exact: true }).waitFor();
+  await gateway(phone, peer);
+  await phone.goto(f.url(`/tasks?project=${ready.id}`));
+  await phone.getByText('隔离实例暂不可读').waitFor();
+  await button(phone, '核对当前角色').press('Enter');
+  const sources = phone.getByRole('list', { name: '我的授权来源' });
+  await sources.getByText('用户组授权 · 复核组 · 观察者').waitFor();
+  assert.deepEqual((await sources.getByRole('listitem').allTextContents()).map(item => item.trim()).sort(),
+    ['个人授权 · 成员乙 · 观察者', '用户组授权 · 复核组 · 观察者']);
+  await phone.goBack();
+  await phone.getByText('隔离实例暂不可读').waitFor();
+  assert.equal(await phone.locator(':focus').innerText(), '核对当前角色');
+  fail = false;
+  const before = retries;
+  await button(phone, '重新读取项目资料').press('Enter');
+  await phone.getByText('隔离实例暂不可读').waitFor({ state: 'hidden' });
+  await phone.getByText('可以先读资料或在已连接的外部 Agent 中提问，无需创建 Issue。').waitFor();
+  assert.equal(retries, before + 1);
+  assert.equal(await button(phone, '新建 Issue').isDisabled(), true);
+  if (process.env.MO_GUIDANCE_MOBILE) await phone.screenshot({ path: process.env.MO_GUIDANCE_MOBILE });
+  await button(phone, '查阅项目手册').press('Enter');
+  await phone.getByRole('button', { name: /^可读规则/ }).press('Enter');
+  await phone.getByText('保留历史渠道编号。').waitFor();
+  assert.equal(await button(phone, '编辑').count(), 0);
+  await phone.reload();
+  await phone.getByRole('button', { name: /^可读规则/ }).press('Enter');
+  await phone.getByText('保留历史渠道编号。').waitFor();
+  await desktop.goto(f.url(`/mono?project=${ready.id}`));
+  await desktop.getByText('保留历史渠道编号。').waitFor();
+  await desktop.goto(f.url(`/mono?project=${empty.id}`));
+  await button(desktop, '补充项目规则').waitFor();
+  assert.equal(await desktop.getByText('保留历史渠道编号。').count(), 0);
+  assert.equal(writes, 0);
+});
+
+
+test('本机接入按宿主检查结果指路，工程设置未就绪时仍保留手册和外部 Agent', async t => {
+  let installed = true;
+  const runManager = { capabilities: async () => ({ host: { id: 'codex', installed, mode: 'analysis-only' }, roles: [] }) };
+  const { browser, url, store } = await startWorkbench(t, { runManager });
+  const saved = await fetch(`${url}/api/mono/${store.project.id}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-MarchingOn-Client': 'workbench' },
+    body: JSON.stringify({ base: 0, manual: [{ id: 'overview', summary: '本机项目规则', scope: '核对接入', content: '查看已发布的分析依据。' }],
+      workflows: [{ id: 'analysis', title: '项目分析', appliesTo: '核对本机项目', keywords: ['分析'], inputs: ['工作目标'], completion: '保存分析依据',
+        steps: [{ id: 'read', instruction: '阅读项目规则', entries: ['overview'], outputs: ['分析记录'] }] }] }) });
+  assert.equal(saved.status, 201, await saved.text());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8500);
+  await page.goto(`${url}/agents`);
+  await page.getByText('检测到本机分析宿主。工程操作还需核对项目绑定和当前权限。', { exact: true }).waitFor();
+  await page.getByRole('combobox', { name: '接入模式' }).selectOption('mono');
+  await page.locator('.mo-command code').filter({ hasText: '--mono' }).waitFor();
+  installed = false;
+  await page.reload();
+  await page.getByText('本机分析宿主尚未就绪或未能核实。仍可用外部 Agent 读取已发布资料。', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '项目手册', exact: true }).click();
+  await page.getByRole('heading', { name: '手册目录' }).waitFor();
 });

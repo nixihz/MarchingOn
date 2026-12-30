@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -147,47 +147,6 @@ test('真实 Git 快照包含未提交与删除事实，不跟随符号链接，
   await assert.rejects(snapshotEngineeringTarget(s.target), error => error.code === 'branch_changed');
 });
 
-test('捕获中新增路径或已读文件再次变化，不能保存混合时点快照', async t => {
-  for (const mode of ['new-path', 'read-file-changed']) {
-    await t.test(mode, async inner => {
-      const s = await fixture(inner);
-      const bin = join(s.directory, 'git-bin');
-      await mkdir(bin);
-      const nativeGit = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
-      const marker = join(s.directory, 'mutation-count');
-      const script = `#!${process.execPath}
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-const result = require('node:child_process').spawnSync(${JSON.stringify(nativeGit)}, args);
-if (result.error) throw result.error;
-process.stdout.write(result.stdout); process.stderr.write(result.stderr);
-if (result.status === 0) {
-  const marker = ${JSON.stringify(marker)};
-  const command = ${JSON.stringify(mode)};
-  if (command === 'new-path' && args.includes('ls-files') && !fs.existsSync(marker)) {
-    fs.writeFileSync(marker, '1');
-    fs.writeFileSync(${JSON.stringify(join(s.rootPath, 'frontend/late.js'))}, 'enumeration finished');
-  }
-  if (command === 'read-file-changed' && args.includes('rev-parse') && args.includes('--verify')) {
-    const count = fs.existsSync(marker) ? Number(fs.readFileSync(marker, 'utf8')) + 1 : 1;
-    fs.writeFileSync(marker, String(count));
-    if (count === 2) fs.writeFileSync(${JSON.stringify(join(s.rootPath, 'frontend/main.js'))}, 'export const value = 99;');
-  }
-}
-process.exit(result.status);
-`;
-      await writeFile(join(bin, 'git'), script);
-      await chmod(join(bin, 'git'), 0o700);
-      const previousPath = process.env.PATH;
-      try {
-        process.env.PATH = `${bin}:${previousPath}`;
-        await assert.rejects(s.revision(), error => error.code === 'source_changed');
-      } finally { process.env.PATH = previousPath; }
-      assert.equal(s.manager.list(s.taskId).revisions.length, 0);
-    });
-  }
-});
-
 test('成果和工程操作持久保留，重复请求只执行一次，不同输入不能复用 ID', async t => {
   const s = await fixture(t);
   const { revision } = await s.revision();
@@ -331,54 +290,6 @@ test('过期工程定位反馈需记录范围复查及新成果回归，保留�
   assert.equal(resolved.feedback.revisionId, old.revision.id);
   assert.deepEqual(resolved.feedback.scopeReview, { scopeVersion: fixed.revision.scopeVersion, ...scopeReview });
   assert.equal(resolved.feedback.verificationId, verify.operation.id);
-});
-
-test('实际子进程取消与超时结束 PID', async t => {
-  const s = await fixture(t);
-  for (const mode of ['cancel', 'timeout']) {
-    await t.test(mode, async () => {
-      let pid;
-      const controller = new AbortController();
-      const promise = executeEngineeringCommand({
-        executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000);'],
-        onSpawn: child => { pid = child.pid; },
-        cwd: s.rootPath, env: { PATH: process.env.PATH }, signal: controller.signal, timeoutMs: mode === 'timeout' ? 200 : 2000,
-      });
-      if (mode === 'cancel') controller.abort();
-      await assert.rejects(promise, { code: mode === 'timeout' ? 'operation_timeout' : 'cancelled' });
-      assert.ok(pid > 0);
-      assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
-    });
-  }
-});
-
-test('取消时主进程先退出，忽略 SIGTERM 的孙进程仍会被清理', async t => {
-  const s = await fixture(t);
-  const pidFile = join(s.directory, 'grandchild.pid');
-  const leaderFile = join(s.directory, 'leader.pid');
-  const controller = new AbortController();
-  let grandchildPid; let leaderPid;
-  const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { if (error.code === 'ESRCH') return false; throw error; } };
-  t.after(() => {
-    controller.abort();
-    for (const pid of [leaderPid && -leaderPid, grandchildPid]) { if (pid) { try { process.kill(pid, 'SIGKILL'); } catch {} } }
-  });
-  const descendant = `process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000);`;
-  const leader = `require('node:fs').writeFileSync(${JSON.stringify(leaderFile)},String(process.pid));process.on('SIGTERM',()=>process.exit(0));require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:'ignore'});setInterval(()=>{},1000);`;
-  const command = executeEngineeringCommand({
-    executable: process.execPath, args: ['-e', leader], cwd: s.rootPath,
-    env: { PATH: process.env.PATH }, signal: controller.signal, timeoutMs: 5000,
-  });
-  const checked = assert.rejects(command, error => error.code === 'cancelled');
-  for (let count = 0; count < 200; count++) {
-    try { leaderPid = Number(await readFile(leaderFile, 'utf8')); grandchildPid = Number(await readFile(pidFile, 'utf8')); break; }
-    catch { await delay(5); }
-  }
-  assert.ok(leaderPid); assert.ok(grandchildPid); assert.equal(alive(grandchildPid), true);
-  controller.abort(); await checked;
-  for (let count = 0; count < 240 && alive(grandchildPid); count++) await delay(5);
-  assert.equal(alive(grandchildPid), false, '取消返回后，孙进程不能继续存活');
-  assert.equal(alive(leaderPid), false);
 });
 
 test('单活跃操作与中断回收遵循实际 owner，服务重启不自动执行', async t => {

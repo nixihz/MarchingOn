@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { openStore } from '../server/store.mjs';
 import { createApp } from '../server/app.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
@@ -29,7 +32,7 @@ async function fixture(t, { http = true } = {}) {
   await writeFile(join(projectRoot, 'other.md'), '另一项未被本任务使用的资料。');
   const state = { directory, projectRoot, dbPath: join(directory, 'workbench.sqlite'), server: null, hold: null, calls: 0 };
   state.store = openStore({ dbPath: state.dbPath, projectRoot });
-  state.sources = createContextSources({ projectRoot, catalog: ['source', 'other'].map(id =>
+  state.sources = createContextSources({ projectRoot, knowledge: state.store.knowledge, catalog: ['source', 'other'].map(id =>
     ({ id, title: id, root: projectRoot, path: `${id}.md`, origin: 'project' })) });
   state.adapter = {
     capabilities: async () => ({ host: { id: 'fixture', version: 'fixture-host', executionEnabled: true, message: '自动测试替身' },
@@ -186,27 +189,54 @@ test('HTTP 串通知识复核、替身评测门槛、原子模板与证据上手
   assert.equal((await state.request('/api/health')).data.version, '0.8.0');
 });
 
-test('治理 HTTP 沿用请求边界，故障事务不会遗留任务或上下文包', async t => {
-  const state = await fixture(t);
-  const rejected = await state.request('/api/knowledge/source/capture', { version: 1, requestId: 'forbidden-origin' }, {
-    headers: { Origin: 'https://outside.example' },
-  });
-  assert.equal(rejected.status, 403);
-  assert.equal(state.store.knowledge.exportData().records.length, 0);
-  const { template } = await readyTemplate(state);
-  const addInstance = state.store.reuse.addInstance;
-  state.store.reuse.addInstance = () => { throw new Error('持久关联故障'); };
-  const failed = await state.request(`/api/templates/${template.id}/instantiate`, {
-    requestId: 'atomic-failure', version: template.version, builderName: '测试参与者', builderRole: '测试岗位',
-    title: '必须全部提交', goal: '确保无孤立任务', acceptance: '关联失败后任务和包均不存在',
-  });
-  state.store.reuse.addInstance = addInstance;
-  assert.equal(failed.status, 500);
-  assert.equal(state.store.listTasks().length, 0);
-  assert.equal(state.store.listProjectBundles().length, 0);
-  assert.equal(state.store.reuse.listInstances().length, 0);
-  assert.equal((await state.request('/api/evaluations/missing/cancel', { command: 'arbitrary' })).status, 400);
-  assert.equal((await state.request('/api/onboarding/pretend', { completed: true })).status, 404);
+test('stdio 实际调度固定评测并回读评分、启停、取消和候选删除限制', async context => {
+  const state = await fixture(context);
+  const client = new Client({ name: 'evaluation-test', version: '1' });
+  context.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [
+    fileURLToPath(new URL('../scripts/harness-mcp.mjs', import.meta.url)), '--port', new URL(state.url).port,
+  ] }));
+  async function call(name, input, expected) {
+    const result = await client.callTool({ name, arguments: { project: state.store.project.id, ...input } });
+    assert.equal(Boolean(result.isError), Boolean(expected), `${name}: ${JSON.stringify(result.content).slice(0, 300)}`);
+    if (expected) assert.equal(result.structuredContent.code, expected);
+    return result.structuredContent;
+  }
+  const { capabilityVersion } = await call('register_capability_version', { capabilityId: 'task-analysis', maintainer: '测试维护者' });
+  const versionId = capabilityVersion.id;
+  const input = { versionId, requestId: 'mcp-evaluation-1' };
+  const { evaluation } = await call('start_evaluation', input);
+  const evaluationId = evaluation.id;
+  await state.evaluation.wait(evaluationId);
+  assert.equal((await call('start_evaluation', input)).evaluation.id, evaluationId);
+  const read = await call('get_evaluation', { evaluationId });
+  assert.equal(read.evaluation.verdict, 'unknown');
+  assert.equal(state.calls, read.evaluation.cases.length);
+  const ref = { versionId, version: capabilityVersion.version };
+  const transition = { ...ref, reason: '试点验证', actor: '测试成员', action: 'enable' };
+  await call('delete_capability_version', ref, 'capability_in_use');
+  await call('set_capability_status', transition, 'evaluation_not_passed');
+  const grades = read.evaluation.cases.flatMap(sample => sample.criteria.map(criterion => ({
+    caseId: sample.id, criterionId: criterion.id, verdict: 'passed', evidenceQuote: output.summary,
+    reason: '仅验证固定测试宿主的引文核对与流转。', reviewer: '测试声明', reviewMethod: 'model-assisted',
+  })));
+  const grade = { evaluationId, version: read.evaluation.version, grades };
+  await call('grade_evaluation', { ...grade, grades: [{ ...grades[0], evidenceQuote: '伪造不存在的评测引文' }] }, 'invalid_input');
+  const assessed = await call('grade_evaluation', grade);
+  assert.equal(assessed.evaluation.verdict, 'passed');
+  const enabled = await call('set_capability_status', transition);
+  assert.equal(enabled.capabilityVersion.enabledEvalId, evaluationId);
+  const disabled = await call('set_capability_status', { ...transition, version: enabled.capabilityVersion.version, action: 'disable' });
+  assert.equal(disabled.capabilityVersion.status, 'disabled');
+  await call('grade_evaluation', { ...grade, version: assessed.evaluation.version, grades: [{ ...grades[0], verdict: 'failed' }] });
+  const corrected = await call('get_evaluation', { evaluationId });
+  assert.equal(corrected.evaluation.verdict, 'failed');
+  assert.equal(corrected.evaluation.cases[0].gradeHistory.at(-1).verdict, 'failed');
+  state.hold = Promise.withResolvers();
+  const running = await call('start_evaluation', { versionId, requestId: 'mcp-evaluation-2' });
+  const cancelled = await call('cancel_evaluation', { evaluationId: running.evaluation.id });
+  assert.equal(cancelled.evaluation.status, 'cancelled');
+  assert.deepEqual((await call('get_capability_version', { versionId })).evaluations.map(item => item.status), ['cancelled', 'succeeded']);
 });
 
 test('普通分析与评测在两个连接间双向互斥，重启只中断失去 owner 的评测', async t => {
