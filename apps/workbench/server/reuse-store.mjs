@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError, badRequest } from './errors.mjs';
+import { requirePermission } from './task-access.mjs';
 
 export const reuseDigest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const stamp = () => new Date().toISOString();
@@ -50,9 +51,17 @@ export function createReuseStore(db, canReadTask) {
   return {
     atomic,
     assertVersion,
-    getTemplate(id) { return get('reuse_templates', id, 'template_not_found', '找不到这份项目模板。'); },
-    listTemplates() { return rows('reuse_templates'); },
-    getInstance(id) { return get('reuse_instances', id, 'instance_not_found', '找不到这条上手实例。'); },
+    getTemplate(id) {
+      const template = get('reuse_templates', id, 'template_not_found', '找不到这份项目模板。');
+      if (template.deleted) throw new AppError(404, 'template_not_found', '模板草稿已删除。');
+      return template;
+    },
+    listTemplates() { return rows('reuse_templates').filter(item => !item.deleted); },
+    getInstance(id) {
+      const instance = get('reuse_instances', id, 'instance_not_found', '找不到这条上手实例。');
+      if (!canReadTask(instance.taskId)) throw new AppError(404, 'instance_not_found', '找不到这条上手实例。');
+      return instance;
+    },
     listInstances() { return rows('reuse_instances').filter(item => canReadTask(item.taskId)); },
     instanceForTask(taskId) {
       const row = db.prepare('SELECT data FROM reuse_instances WHERE task_id=?').get(taskId);
@@ -64,11 +73,18 @@ export function createReuseStore(db, canReadTask) {
       if (row.fingerprint !== fingerprint) throw new AppError(409, 'request_id_conflict', '此请求标识已用于不同的模板操作。');
       return JSON.parse(row.data);
     },
-    createTemplate(values, requestId, fingerprint) {
+    createTemplate(values, requestId, fingerprint, base) {
       return atomic(() => {
+        requirePermission('workflow.manage');
         const prior = this.findRequest(requestId, fingerprint);
         if (prior) return { template: this.getTemplate(prior.templateId), reused: true };
         const revision = db.prepare('SELECT COALESCE(MAX(revision),0)+1 AS next FROM reuse_templates WHERE template_key=?').get(values.key).next;
+        if (base) {
+          const previous = this.getTemplate(base.id);
+          assertVersion(previous, base.version);
+          const latest = this.listTemplates().find(item => item.key === values.key && item.revision > previous.revision);
+          if (previous.key !== values.key || latest) throw new AppError(409, 'template_version_conflict', '请核对同标识的最新模板版本。');
+        }
         const createdAt = stamp();
         const template = {
           id: randomUUID(), ...values, revision, version: 1, state: 'draft',
@@ -84,10 +100,19 @@ export function createReuseStore(db, canReadTask) {
     },
     transition(id, payload, values, fingerprint) {
       return atomic(() => {
+        requirePermission('workflow.manage');
         const prior = this.findRequest(payload.requestId, fingerprint);
         if (prior) return { template: this.getTemplate(prior.templateId), reused: true };
         const template = this.getTemplate(id);
         assertVersion(template, payload.version);
+        if (payload.action === 'delete') {
+          if (template.state !== 'draft' || db.prepare('SELECT 1 FROM reuse_instances WHERE template_id=?').get(id))
+            throw new AppError(409, 'template_in_use', '只允许删除未使用的草稿，已冻结版本请停用。');
+          const removed = { id, revision: template.revision, deleted: true, reason: payload.reason, deletedAt: stamp() };
+          db.prepare('UPDATE reuse_templates SET data=? WHERE id=?').run(JSON.stringify(removed), id);
+          remember(payload.requestId, fingerprint, { removed });
+          return { removed, reused: false };
+        }
         if (payload.action === 'ready' && template.state !== 'draft')
           throw new AppError(409, 'template_state_conflict', '只有草稿可以冻结为可用版本。');
         if (payload.action === 'retire' && template.state === 'retired')
@@ -96,7 +121,7 @@ export function createReuseStore(db, canReadTask) {
           template.knowledgeBindings = values.knowledgeBindings;
           template.capabilityBindings = values.capabilityBindings;
           template.digest = reuseDigest({
-            key: template.key, revision: template.revision, name: template.name, description: template.description,
+            key: template.key, revision: template.revision, mode: template.mode, name: template.name, description: template.description,
             intendedRole: template.intendedRole, taskDefaults: template.taskDefaults,
             knowledgeBindings: template.knowledgeBindings, capabilityBindings: template.capabilityBindings,
           });
@@ -117,6 +142,7 @@ export function createReuseStore(db, canReadTask) {
         id: randomUUID(), templateId: template.id, templateRevision: template.revision, templateDigest: template.digest,
         taskId: task.id, bundleId: bundle.id, scopeVersion: task.scopeVersion,
         builderName: payload.builderName, builderRole: payload.builderRole, identityMode: 'local-declaration',
+        version: 1, archived: false, events: [],
         knowledgeBindings: template.knowledgeBindings, capabilityBindings: template.capabilityBindings,
         requestId: payload.requestId, createdAt: stamp(),
       };
@@ -124,6 +150,26 @@ export function createReuseStore(db, canReadTask) {
         .run(instance.id, template.id, task.id, payload.requestId, instance.createdAt, JSON.stringify(instance));
       remember(payload.requestId, fingerprint, { instanceId: instance.id, templateId: template.id });
       return instance;
+    },
+    updateInstance(id, payload, fingerprint) {
+      return atomic(() => {
+        requirePermission('task.create');
+        const instance = this.getInstance(id);
+        if (this.findRequest(payload.requestId, fingerprint)) return { instance, reused: true };
+        if ((instance.version ?? 1) !== payload.version)
+          throw new AppError(409, 'instance_version_conflict', '上手记录已变化，请重新读取。');
+        const { action, reason, builderName, builderRole } = payload;
+        if (Boolean(instance.archived) !== (action === 'restore'))
+          throw new AppError(409, 'instance_state_conflict', '请核对上手记录的归档状态。');
+        instance.events ??= [];
+        instance.events.push({ action, reason, createdAt: stamp(), builderName: instance.builderName, builderRole: instance.builderRole });
+        instance.archived = action === 'archive';
+        if (action === 'edit') Object.assign(instance, { builderName, builderRole });
+        instance.version = payload.version + 1;
+        db.prepare('UPDATE reuse_instances SET data=? WHERE id=?').run(JSON.stringify(instance), id);
+        remember(payload.requestId, fingerprint, { instanceId: id });
+        return { instance, reused: false };
+      });
     },
     impactCapability(versionId) {
       return {

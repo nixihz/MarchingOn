@@ -30,10 +30,10 @@ export function ReuseCenter({ view, canCreate, canEditKnowledge, canManageWorkfl
         }}>{item.label}</button>)}
     </div>
     <section id="reuse-panel" className="reuse-panel" role="tabpanel" aria-labelledby={`reuse-tab-${view}`} tabIndex={0}>
-      {view === 'knowledge' ? <KnowledgePanel canEdit={canEditKnowledge} onOpenTask={onOpenTask} /> : null}
-      {view === 'capabilities' ? <CapabilityPanel canManage={canManageWorkflow && !managed} managed={managed} /> : null}
-      {view === 'templates' ? <TemplatePanel canManage={canManageWorkflow && !managed} managed={managed} canCreate={canCreate && !managed} onCreatedTask={onCreatedTask} /> : null}
-      {view === 'onboarding' ? <OnboardingPanel managed={managed} onOpenTask={onOpenTask} onOpenKnowledge={() => onView('knowledge')} /> : null}
+      {view === 'knowledge' ? <KnowledgePanel canEdit={canEditKnowledge} canReport={canCreate} onOpenTask={onOpenTask} /> : null}
+      {view === 'capabilities' ? <CapabilityPanel canManage={canManageWorkflow} managed={managed} /> : null}
+      {view === 'templates' ? <TemplatePanel canManage={canManageWorkflow} managed={managed} canCreate={canCreate} onCreatedTask={onCreatedTask} /> : null}
+      {view === 'onboarding' ? <OnboardingPanel managed={managed} canCreate={canCreate} onOpenTask={onOpenTask} onOpenKnowledge={() => onView('knowledge')} onOpenTemplates={() => onView('templates')} /> : null}
     </section>
   </main>;
 }

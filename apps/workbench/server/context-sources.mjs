@@ -33,7 +33,7 @@ export function defaultSources(projectRoot) {
   ]);
 }
 
-export function createContextSources({ projectRoot, catalog = defaultSources(projectRoot) }) {
+export function createContextSources({ projectRoot, catalog = defaultSources(projectRoot), knowledge }) {
   const entries = new Map(catalog.map(item => [item.id, { ...item }]));
 
   async function readSource(id) {
@@ -80,11 +80,23 @@ export function createContextSources({ projectRoot, catalog = defaultSources(pro
   return contextSourceReader((ids = [...entries.keys()], projectOnly) => {
     if (ids.length > entries.size || ids.some(id => !entries.has(id) || (projectOnly && entries.get(id).origin !== 'project'))) return [];
     return Promise.all(ids.map(readSource));
-  });
+  }, knowledge);
 }
 
 // 文件目录与只读快照共用选取、容量和新鲜度规则。提供方仅在本次调用内解析授权与来源。
-export function contextSourceReader(read) {
+export function contextSourceReader(readOriginal, knowledge) {
+  async function read(ids, projectOnly) {
+    if (!knowledge) return readOriginal(ids, projectOnly);
+    const documents = knowledge.documents(ids);
+    if (!documents.length) return readOriginal(ids, projectOnly);
+    if (!ids) return [...await readOriginal(), ...documents];
+    const byId = new Map(documents.map(item => [item.id, item]));
+    const remaining = ids.filter(id => !byId.has(id));
+    if (remaining.length) {
+      for (const item of await readOriginal(remaining, projectOnly)) byId.set(item.id, item);
+    }
+    return ids.map(id => byId.get(id)).filter(Boolean);
+  }
   return {
     async projectSource(id) {
       if (typeof id !== 'string') return { status: 'denied' };

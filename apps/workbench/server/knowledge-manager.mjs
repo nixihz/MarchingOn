@@ -1,5 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { AppError, badRequest } from './errors.mjs';
+import { knowledgeReferences } from './mono-references.mjs';
+import { knowledgeMaintainer, knowledgeReviewStatus } from './knowledge-review-status.mjs';
+export { knowledgeReviewStatus } from './knowledge-review-status.mjs';
+import { FILE_LIMIT } from './context-sources.mjs';
 
 const decisions = new Set(['approved', 'needs-update', 'withdrawn']);
 const proposalKinds = new Set(['missing', 'conflict', 'changed', 'experience']);
@@ -26,15 +30,8 @@ function request(payload, allowed) {
 }
 function matches(observation, source) {
   return observation.sourceId === source.id && observation.path === source.path
+    && (!source.documentVersion || observation.sourceVersion >= source.documentVersion)
     && observation.available === source.available && observation.sha256 === source.sha256;
-}
-
-export function knowledgeReviewStatus(source, review, now) {
-  if (!source.available) return 'unavailable';
-  if (!review) return 'unreviewed';
-  if (review.path !== source.path || review.sha256 !== source.sha256) return 'changed';
-  if (review.decision === 'withdrawn' || review.decision === 'needs-update') return review.decision;
-  return Date.parse(review.expiresAt) <= now.getTime() ? 'expired' : 'current';
 }
 
 export function createKnowledgeManager({ store, contextSources, now = () => new Date() }) {
@@ -54,13 +51,15 @@ export function createKnowledgeManager({ store, contextSources, now = () => new 
     if (!source.available) reasons.push('来源当前不可读取。');
     if (latestReview && (latestReview.sha256 !== source.sha256 || latestReview.path !== source.path)) reasons.push('来源与最近评审的指纹或路径不同。');
     if (latestReview?.expiresAt && Date.parse(latestReview.expiresAt) <= now().getTime()) reasons.push('最近评审已到复核时间。');
-    const status = knowledgeReviewStatus(source, latestReview, now());
+    const status = knowledgeReviewStatus(source, latestReview, now(), saved.proposals);
+    if (status === 'changed' && source.documentVersion && !reasons.length) reasons.push('项目文档已有新修订，请重新评审。');
+    if (status === 'conflict') reasons.push('当前内容有尚未复核的冲突建议，暂不能复用。');
     if (!latestReview) reasons.push('尚无人工评审记录。');
     if (latestReview?.decision === 'withdrawn') reasons.push('最近评审已撤回。');
     if (latestReview?.decision === 'needs-update') reasons.push('最近评审要求补充或修订。');
     return {
       ...source, ...saved, status, reasons, currentObservation, latestReview,
-      maintainer: latestReview?.maintainer || null,
+      maintainer: knowledgeMaintainer(saved.reviews),
       actorKind: 'local-declaration',
       limitations: ['维护者与评审人是本机登记声明，不代表组织认证或授权。', '当前评审仅适用于所绑定的来源内容，不代表知识完整或适合全部任务。'],
     };
@@ -100,6 +99,46 @@ export function createKnowledgeManager({ store, contextSources, now = () => new 
   }
   const manager = {
     async list() { return { sources: (await contextSources.list()).map(present) }; },
+    async detail(sourceId, includeContent) {
+      const source = present(await metadata(sourceId));
+      const impact = await this.impact(sourceId);
+      if (!includeContent) return { source, impact };
+      const { source: document } = await contextSources.projectSource(sourceId);
+      if (!document || document.sha256 !== source.sha256 || document.path !== source.path
+        || source.version !== knowledge.getSource(sourceId).version)
+        throw conflict('knowledge_source_changed', '当前项目来源不可读取或已变化，请刷新。');
+      if (['withdrawn', 'conflict'].includes(source.status))
+        throw conflict('knowledge_not_reusable', '该版本已撤回或存在冲突，请先复核。');
+      return { source, impact, content: document.content };
+    },
+    async saveDocument(sourceId, payload) {
+      const input = sourceId ? payload : { ...payload, version: 1 };
+      if (!sourceId) object(payload, ['title', 'content', 'requestId']);
+      request(input, ['title', 'content']);
+      const title = text(input, 'title', 200);
+      const content = input.content;
+      if (typeof content !== 'string' || !content.trim() || content.includes('\0') || Buffer.byteLength(content) > FILE_LIMIT)
+        throw badRequest('请提供非空项目文档，大小不超过 64 KiB。');
+      const sha256 = createHash('sha256').update(content).digest('hex');
+      const { fingerprint, existing } = prior(sourceId, 'document', input, { title, sha256, version: input.version });
+      if (existing) return { observation: existing.record, reused: true };
+      const id = sourceId ?? `knowledge-${randomUUID()}`;
+      if (sourceId && !knowledge.documents([id]).length) throw badRequest('仅能修订本项目自建文档，外部来源请在原处修改后重新采集。');
+      const result = knowledge.append(id, input.version, input.requestId, fingerprint, 'document', {
+        title, content, sha256, bytes: Buffer.byteLength(content), path: `项目知识 / ${title}`,
+        available: true, origin: 'project', createdAt: timestamp(),
+      });
+      return { observation: result.record, reused: result.reused };
+    },
+    removeDocument(sourceId, payload) {
+      request(payload, ['reason']);
+      const reason = text(payload, 'reason');
+      const { fingerprint, existing } = prior(sourceId, 'removed', payload, { version: payload.version, reason });
+      if (existing) return { removed: existing.record, reused: true };
+      if (!knowledge.documents([sourceId]).length) throw badRequest('只能删除未使用的自建文档，固定来源请撤回评审。');
+      const result = knowledge.append(sourceId, payload.version, payload.requestId, fingerprint, 'removed', { reason, createdAt: timestamp() });
+      return { removed: result.record, reused: result.reused };
+    },
     async capture(sourceId, payload) {
       request(payload, []);
       const source = await metadata(sourceId);
@@ -128,6 +167,20 @@ export function createKnowledgeManager({ store, contextSources, now = () => new 
       });
       return { source: present(source), proposal: result.record, reused: result.reused };
     },
+    async report(sourceId, payload) {
+      request(payload, ['summary', 'confirmed']);
+      const summary = text(payload, 'summary', 1000);
+      if (payload.confirmed !== true) throw badRequest('请确认说明可向当前项目成员公开。');
+      const source = await metadata(sourceId);
+      if (source.origin !== 'project') throw badRequest('仅能报告当前项目资料的缺口。');
+      const { fingerprint, existing } = prior(sourceId, 'report', payload, { summary, version: payload.version });
+      if (existing) return { source: present(source), proposal: existing.record, reused: true };
+      const result = knowledge.append(sourceId, payload.version, payload.requestId, fingerprint, 'proposal', {
+        proposalKind: 'missing', summary, path: source.path, sha256: source.sha256, status: 'open',
+        evidenceKind: 'project-member', createdAt: timestamp(),
+      });
+      return { source: present(source), proposal: result.record, reused: result.reused };
+    },
     async review(sourceId, payload) {
       request(payload, ['observationId', 'decision', 'reason', 'maintainer', 'reviewer', 'expiresAt']);
       const normalized = {
@@ -153,17 +206,18 @@ export function createKnowledgeManager({ store, contextSources, now = () => new 
       return { source: present(source), review: result.record, reused: result.reused };
     },
     async impact(sourceId) {
-      const source = await metadata(sourceId);
+      const source = present(await metadata(sourceId));
       const refs = store.listBundleSourceReferences ? store.listBundleSourceReferences(sourceId)
         : store.listProjectBundles().flatMap(bundle => bundle.sources.filter(item => item.id === sourceId)
           .map(item => ({ taskId: bundle.taskId, bundleId: bundle.id, bundleCreatedAt: bundle.createdAt,
             sourceId, path: item.path, savedSha256: item.sha256, scopeStale: bundle.stale })));
-      return { sourceId, references: refs.map(ref => ({
+      const reviewGap = ['withdrawn', 'needs-update', 'expired', 'conflict', 'changed'].includes(source.status) ? source.status : null;
+      return { sourceId, ...(store.mono ? knowledgeReferences(store, sourceId) : {}), ...store.reuse?.impactKnowledge?.(sourceId), references: refs.map(ref => ({
         taskId: ref.taskId, bundleId: ref.bundleId, bundleCreatedAt: ref.bundleCreatedAt,
         sourceId, savedSha256: ref.savedSha256, currentSha256: source.sha256,
         scopeStale: Boolean(ref.scopeStale),
-        sourceStale: !source.available || ref.savedSha256 !== source.sha256 || ref.path !== source.path,
-        sourceStatus: !source.available ? 'unavailable' : ref.savedSha256 !== source.sha256 || ref.path !== source.path ? 'changed' : 'current',
+        sourceStale: Boolean(reviewGap) || !source.available || ref.savedSha256 !== source.sha256 || ref.path !== source.path,
+        sourceStatus: !source.available ? 'unavailable' : reviewGap ?? (ref.savedSha256 !== source.sha256 || ref.path !== source.path ? 'changed' : 'current'),
       })) };
     },
     async assertReusable(sourceIds) {
@@ -178,8 +232,11 @@ export function createKnowledgeManager({ store, contextSources, now = () => new 
     assertPinnedState(bindings) {
       validateBindingInput(bindings);
       for (const saved of bindings) {
-        const review = knowledge.getSource(saved.sourceId).reviews[0];
+        const { reviews, proposals } = knowledge.getSource(saved.sourceId);
+        const review = reviews[0];
+        const document = knowledge.documents?.([saved.sourceId])[0];
         if (!review || review.id !== saved.reviewId || review.decision !== 'approved'
+          || knowledgeReviewStatus(document ?? { ...saved, available: true }, review, now(), proposals) !== 'current'
           || review.path !== saved.path || review.sha256 !== saved.sha256 || review.maintainer !== saved.maintainer
           || review.expiresAt !== saved.expiresAt || Date.parse(review.expiresAt) <= now().getTime())
           throw conflict('knowledge_binding_changed', '知识评审已撤回、到期或变化，未采用旧的评审绑定。');

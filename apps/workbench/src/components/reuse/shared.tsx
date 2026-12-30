@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react';
 import { ApiError } from '../../api';
 import { projectKey } from '../../project-scope';
+import { ContractError, s } from '../../../contracts/codec';
 
 export type PendingWrite = { action: string; input: Record<string, unknown>; idempotent: boolean };
+const pendingWrite = s.object({ action: s.string, input: s.record(s.unknown), idempotent: s.boolean }, true);
 
 export function useRead<T>(loader: (signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
@@ -34,7 +36,7 @@ export function useRead<T>(loader: (signal: AbortSignal) => Promise<T>) {
 export function useWrite(key: string, perform: (action: string, input: Record<string, unknown>) => Promise<void>) {
   const storageKey = projectKey(`marchingon:reuse:${key}`);
   const [pending, setPending] = useState<PendingWrite | null>(() => {
-    try { return JSON.parse(sessionStorage.getItem(storageKey) || 'null') as PendingWrite | null; }
+    try { return pendingWrite.parse(JSON.parse(sessionStorage.getItem(storageKey) || 'null')); }
     catch { return null; }
   });
   const [busy, setBusy] = useState(false);
@@ -61,7 +63,8 @@ export function useWrite(key: string, perform: (action: string, input: Record<st
       await perform(write.action, write.input);
       remember(null); setNotice('记录已保存，已请求回读当前状态。');
     } catch (cause) {
-      const unknown = dispatched && (!(cause instanceof ApiError) || cause.status === 0 || cause.code === 'INVALID_RESPONSE' || cause.status >= 500);
+      const unknown = dispatched && !(cause instanceof ContractError)
+        && (!(cause instanceof ApiError) || cause.status === 0 || cause.code === 'INVALID_RESPONSE' || cause.status >= 500);
       if (dispatched && !unknown) remember(null);
       setError(!dispatched ? '浏览器无法保存请求标识，本次请求尚未发出。请恢复会话存储后重试。'
         : unknown ? '这次操作的结果尚未确认。请保留原请求并核对结果。'

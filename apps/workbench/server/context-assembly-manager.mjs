@@ -187,6 +187,7 @@ export function createContextAssemblyManager({ store, retrieval, contextSources,
       if (projectSetupManager) await projectSetupManager.assertTaskCurrent(bundle.taskId, {
         kind: 'context', targetId: bundle.assembly?.targetId,
       });
+      reuseManager?.assertTaskPinnedState(bundle.taskId, { bundle });
       return true;
     },
     async presentBundle(bundle) {
