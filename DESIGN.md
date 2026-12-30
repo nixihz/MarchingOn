@@ -8,6 +8,8 @@
 
 ### 色彩与排版
 
+工作台侧栏、介绍页和安装页使用[单行字标](assets/marchingon-wordmark.svg)。浏览器标签和托管应用头像使用[正方形图标](apps/workbench/public/marchingon-mo.svg)，白底深色「M」配红色「O」，保留白色右箭头。
+
 | 用途 | 颜色 |
 | --- | --- |
 | 页面与普通面板 | 白色 `#FFFFFF`，不铺装饰底色 |

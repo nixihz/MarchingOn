@@ -10,7 +10,7 @@
 
 按[本地运行说明](#运行本地工作台)启动后，首页显示任务列表。从项目导航进入「项目手册」或「工作流程」查看内容和版本记录。首次启动会为 MarchingOn 项目发布仓库资料与五条流程。若提示资料需要复核，从知识维护入口核对当前文件后再初始化。
 
-从「Agent 接入」复制完整 MCP 接入命令，仅读手册时选择「只读接入」。托管版使用「MCP 接入」签发的个人配置。独立 Skill 为可选兼容层。新开会话后可以问「请用 marchingon-local 分析 MarchingOn 增加流程模板功能需要做哪些改动」。同一实例可凭项目 ID、手册版本、流程 ID 与版本接续。详见[发布与读取约定](docs/mono-workflow.md)。
+从「Agent 接入」复制完整 MCP 接入命令，仅读手册时选择「只读接入」。托管版使用「MCP 接入」签发的个人配置。新开会话后可以问「请用 marchingon-local 分析 MarchingOn 增加流程模板功能需要做哪些改动」。同一实例可凭项目 ID、手册版本、流程 ID 与版本接续。详见[发布与读取约定](docs/mono-workflow.md)。
 
 ## 已有工作台与验证记录
 
@@ -43,8 +43,8 @@
 | [本地工作台](apps/workbench/README.md) | 运行入口、可用能力、数据位置与本机单用户边界 |
 | [Task 命令](docs/task-commands.md) | 开发、测试、构建、Sites 本地预览与 Conduit 显式操作的统一入口及副作用 |
 | [工作台接口](docs/workbench-api.md) | 任务、上下文包、分析运行、人工证据、决定及只读代码检查契约 |
-| [MarchingOn 托管工作台](https://marching-on.example.com/) | 使用独立的 SQLite 任务库；[安装指南](https://marching-on.example.com/install/)提供本机 MCP 与可选兼容 Skill |
-| [Skill 与 MCP 使用指南](docs/agent-harness.md) | 默认通过 MCP 查阅手册、增量记录与跨会话接续，另提供可选 Skill |
+| [MarchingOn 托管工作台](https://marching-on.example.com/) | 使用独立的 SQLite 任务库。[安装指南](https://marching-on.example.com/install/)提供本机 MCP 安装包 |
+| [MCP 使用指南](docs/agent-harness.md) | 查阅手册、增量记录与跨会话接续 |
 | [统一项目接入](docs/project-onboarding.md) | 一次接入、任务继承、生效来源、配置漂移与当前边界 |
 | 六阶段实施事项 | 当前六阶段的范围、依赖、验收和完成证据 |
 | 工作台基础事项 | 已完成的首个任务记录工程增量 |

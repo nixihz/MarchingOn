@@ -40,7 +40,6 @@ coverage/
 # 个人 Skill 链接依赖本机安装路径；项目维护的 Skill 随源码提交。
 /.dsh/
 /.agents/skills/*
-!/.agents/skills/marchingon/
 
 # 发布包和托管状态由各自的发布流程生成。
 /sites/*.tar.gz

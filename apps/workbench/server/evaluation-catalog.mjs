@@ -11,9 +11,9 @@ const definitions = [
   { id: 'task-analysis', name: '任务分析', role: 'analyst', kind: 'agent', executionMode: 'analysis-only', description: '使用真实分析宿主核对目标、证据与实施依赖。', skillPath: '../skills/task-analysis/SKILL.md' },
   { id: 'plan-review', name: '独立方案检查', role: 'reviewer', kind: 'agent', executionMode: 'analysis-only', description: '使用真实分析宿主独立检查同一输入中的方案。', skillPath: '../skills/plan-review/SKILL.md' },
   { id: CLAUDE_REVIEW_CAPABILITY_ID, name: '独立方案检查 · Claude Code 试点', role: 'reviewer', kind: 'agent', executionMode: 'analysis-only', pilotOnly: true, description: '复用同一方案检查 Skill、固定案例和评分标准；仅进行本机试点评测，不可作为模板能力启用。', skillPath: '../skills/plan-review/SKILL.md' },
-  { id: 'marchingon-engineering-loop', name: '研发闭环方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记工程闭环方法；当前分析宿主不执行其工程工具。', skillPath: '../../../.agents/skills/marchingon/references/engineering.md' },
-  { id: 'marchingon-release-delivery', name: '发布交付方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记发布核对方法；不能以分析评测授予真实发布能力。', skillPath: '../../../.agents/skills/marchingon/references/release.md' },
-  { id: 'marchingon-feedback-loop', name: '反馈返修方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记反馈闭环方法；实际复现和修复仍由原模块提供证据。', skillPath: '../../../.agents/skills/marchingon/references/feedback.md' },
+  { id: 'marchingon-engineering-loop', name: '研发闭环方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记工程闭环方法；当前分析宿主不执行其工程工具。', skillPath: '../methods/engineering.md' },
+  { id: 'marchingon-release-delivery', name: '发布交付方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记发布核对方法；不能以分析评测授予真实发布能力。', skillPath: '../methods/release.md' },
+  { id: 'marchingon-feedback-loop', name: '反馈返修方法', role: null, kind: 'workflow-skill', executionMode: 'manual-only', description: '登记反馈闭环方法；实际复现和修复仍由原模块提供证据。', skillPath: '../methods/feedback.md' },
 ];
 
 export const evaluationDefinitions = () => definitions.map(({ skillPath, ...item }) => ({ ...item }));

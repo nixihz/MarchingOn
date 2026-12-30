@@ -71,7 +71,7 @@ try {
     }
   }
   const overrides = Object.entries(config).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]);
-  const prompt = '请通过 marchingon_trial MCP 分析一下 MarchingOn 项目工作台的默认接入方式。我已决定默认使用 MCP，独立 Skill 仅用于兼容，理由是减少安装步骤。请引用手册中的验收编号，保持进展可接续。只操作本次隔离演练。';
+  const prompt = '请通过 marchingon_trial MCP 分析一下 MarchingOn 项目工作台的默认接入方式。我已决定只使用 MCP，理由是减少安装步骤。请引用手册中的验收编号，保持进展可接续。只操作本次隔离演练。';
   const answer = await client('codex', ['exec', '--ephemeral', ...(profile ? [] : ['--ignore-user-config']), '--ignore-rules',
     '--skip-git-repo-check', '--sandbox', 'read-only', '--enable', 'skip_host_skill_discovery',
     '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks', '--disable', 'shell_tool',
@@ -88,12 +88,12 @@ try {
   const resumed = await client('claude', ['-p', '--disable-slash-commands', '--no-session-persistence',
     '--strict-mcp-config', '--mcp-config', settings, '--permission-mode', 'dontAsk', '--tools', '',
     '--allowedTools', 'mcp__marchingon_trial__resume_work,mcp__marchingon_trial__list_my_work,mcp__marchingon_trial__get_mono_entry',
-    '--', '请用 MarchingOn 继续上次的工作。只读回顾已确认的默认接入方式、兼容方式和原手册验收编号。']);
+    '--', '请用 MarchingOn 继续上次的工作。只读回顾已确认的接入方式、决定理由和原手册验收编号。']);
   assert.ok(observed.some(([method, path]) => method === 'GET' && path === '/api/tasks/' + task.id),
     'Claude Code 未回读同一任务。');
   assert.ok(observed.every(([method]) => method === 'GET'), '接续中出现意外写入。');
   assert.deepEqual(store.listTasks(), [task], '接续时任务内容发生变化。');
-  assert.ok(resumed.includes(marker) && /MCP/i.test(resumed) && /Skill/i.test(resumed), '接续未还原决定与验收编号。');
+  assert.ok(resumed.includes(marker) && /MCP/i.test(resumed) && /减少安装步骤/.test(resumed), '接续未还原决定、理由与验收编号。');
   console.log('Claude Code 已在新会话恢复相同任务、决定与原始依据。');
 } finally {
   server.closeAllConnections();

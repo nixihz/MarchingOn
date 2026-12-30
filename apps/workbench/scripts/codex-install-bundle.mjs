@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workbench = fileURLToPath(new URL('../', import.meta.url));
-const root = resolve(workbench, '../..');
 const requireWorkbench = createRequire(join(workbench, 'package.json'));
 const versionedVite = createRequire(requireWorkbench.resolve('vite/package.json'));
 const esbuild = versionedVite('esbuild');
@@ -35,7 +34,6 @@ export async function collectNotices(inputs) {
 export async function buildCodexArchive() {
   const scratch = await mkdtemp(join(tmpdir(), 'marchingon-codex-build-'));
   try {
-    await cp(join(root, '.agents/skills/marchingon'), join(scratch, 'marchingon'), { recursive: true });
     const executable = 'marchingon-mcp.cjs';
     const { metafile } = await esbuild.build({
       absWorkingDir: workbench, entryPoints: ['scripts/harness-mcp.mjs'], bundle: true,
@@ -45,7 +43,7 @@ export async function buildCodexArchive() {
     await writeFile(join(scratch, notices), await collectNotices(metafile.inputs));
     const filename = 'marchingon-codex.tar.gz';
     const archive = join(scratch, filename);
-    execFileSync('tar', ['-czf', archive, '-C', scratch, 'marchingon', executable, notices], {
+    execFileSync('tar', ['-czf', archive, '-C', scratch, executable, notices], {
       env: { ...process.env, COPYFILE_DISABLE: '1' },
     });
     const bytes = await readFile(archive);

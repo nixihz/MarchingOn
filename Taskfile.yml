@@ -134,8 +134,8 @@ tasks:
       - task: workbench:dependencies
       - pnpm verify:engineering-loop {{.CLI_ARGS}}
 
-  verification:codex-skill:
-    desc: 用真实 Codex 在隔离实例验证自然语言触发 Skill 和任务状态跟进
+  verification:codex-mcp:
+    desc: 用真实 Codex 在隔离实例通过 MCP 接续任务、追加进展和回读记录
     summary: |
       使用当前 OPENAI_BASE_URL 和 OPENAI_API_KEY，模型可由 MARCHINGON_CODEX_MODEL 指定。
       预检模型通道与单工具审批；不读取日常数据库或修改日常 Codex 配置。
@@ -144,7 +144,7 @@ tasks:
     dir: 'apps/workbench'
     cmds:
       - task: workbench:toolchain
-      - pnpm verify:codex-skill {{.CLI_ARGS}}
+      - pnpm verify:codex-mcp {{.CLI_ARGS}}
 
   check:
     desc: 顺序执行静态检查、验证映射审计、task test（含手册浏览器测试）和工作台构建

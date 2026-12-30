@@ -10,15 +10,14 @@ const root = resolve(workbench, '../..');
 if (process.argv.length !== 3) throw new Error('需要指定尚不存在的发布目录。');
 const output = resolve(process.argv[2]);
 await mkdir(output);
-for (const file of ['compose.yaml', 'Dockerfile', '.dockerignore'])
+for (const file of ['avatar.png', 'compose.yaml', 'Dockerfile', '.dockerignore'])
   await cp(join(workbench, file), join(output, file));
 execFileSync('pnpm', ['build', '--mode', 'hosted', '--outDir', join(output, 'dist'), '--emptyOutDir'], { cwd: workbench, stdio: 'inherit' });
 const runtime = join(output, 'runtime');
 for (const file of ['PRODUCT.md', 'GLOSSARY.md', 'AGENTS.md', 'DESIGN.md', 'docs/architecture.md', 'docs/project-access.md',
-  'docs/repository-map.md', 'docs/mono-workflow.md', 'docs/knowledge-branches.md', 'docs/adr/0002-bound-repeated-decisions.md', 'docs/adr/0003-project-workspaces.md',
+  'docs/repository-map.md', 'docs/mono-workflow.md', 'docs/knowledge-branches.md', 'docs/reuse-mcp.md', 'docs/adr/0002-bound-repeated-decisions.md', 'docs/adr/0003-project-workspaces.md',
   ...['full-blueprint', 'workbench-api', 'stage-3-contract', 'stage-4-contract', 'stage-5-contract', 'stage-6-contract'].map(name => `docs/${name}.md`),
-  ...['server', 'contracts', 'skills'].map(name => `apps/workbench/${name}`),
-  '.agents/skills/marchingon']) {
+  ...['server', 'contracts', 'skills', 'methods'].map(name => `apps/workbench/${name}`)]) {
   const destination = join(runtime, file);
   await mkdir(dirname(destination), { recursive: true });
   await cp(join(root, file), destination, { recursive: true });

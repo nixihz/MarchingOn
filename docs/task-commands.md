@@ -25,7 +25,7 @@ task dev
 | `task lint` | 服务端与脚本 ESLint、浏览器和服务端依赖边界检查 | 只读源码；不启动应用 |
 | `task verification:map` | 审计功能、验收条件、实现与验证用例引用 | 不执行场景；人工和未接通项保持明确缺口 |
 | `task verification:loop` | 隔离运行验收、返修、双向证明及后续任务项目检查闭环 | 临时 Git、SQLite、随机端口 HTTP 与 Chromium；固定模型替身；保留报告并清理自有服务 |
-| `task verification:codex-skill` | 用真实 Codex 验证自然语言触发 Skill，并由 Codex 查进度、更新状态、跟进变化；可用 `-- --install-dir <绝对目录>` 验证解压后的安装包 | 调用模型；仅在临时 Codex 配置批准 `update_task`，使用临时 SQLite 和随机回环端口；分发版会另用 `npx skills` 安装到临时 HOME；不纳入 `task check` |
+| `task verification:codex-mcp` | 用真实 Codex 通过 MCP 接续任务、追加进展和回读记录。可用 `-- --install-dir <绝对目录>` 验证解压后的安装包 | 调用模型，临时配置只批准 `record_progress`，使用临时 SQLite 和随机回环端口。不纳入 `task check` |
 | `task check` | 顺序执行 `lint → verification:map → test（含导航与使用手册浏览器测试）→ build` | 任一前置检查失败即停止；不包含其他独立浏览器套件、Sites 构建或业务验收 |
 
 只有 `setup` 安装依赖。`dev`、`build` 缺少依赖时给出提示，不隐式安装。开发和运行任务先有界检查本机端口；已知冲突时，在原启动入口打开数据库之前拒绝，不关闭任何已有进程。检查与实际启动之间仍有竞争窗口，这不是多实例锁。
@@ -58,7 +58,7 @@ MARCHINGON_PORT=4141 task start
 
 完整隔离闭环可执行 `task verification:loop -- --output /tmp/marchingon-engineering-loop`。相对 `--output` 和 `--node` 路径按 `apps/workbench` 解析。该命令要求 Git 和已安装的 Playwright Chromium；缺少工具直接失败，不自动下载。输出目录须不存在或为空，运行报告与阶段证据保留。它通过真实 HTTP 调用现有领域能力，固定模型替身只提供确定的修复建议；范围和限制见[契约与闭环验证](feature-contracts.md)。
 
-`task verification:codex-skill` 按[自然语言演练](agent-harness.md#自然语言演练)检查模型通道和单工具审批，再提交一条不点名 Skill 或工具的自然语言请求。成功必须观测到 Skill 正文被读取、同一任务从 `draft` 修订 `1` 更新到 `active` 修订 `2`、按原观测标识回读到变化，且隔离服务只收到一次状态写入。命令实时输出分阶段耗时，失败返回非零并清理，不启动日常服务。
+`task verification:codex-mcp` 按[自然语言演练](agent-harness.md#自然语言演练)检查模型通道和单工具审批，再提交自然语言请求。脚本核对同一任务的接续和回读结果，以及隔离服务只追加一次进展。命令实时输出分阶段耗时，失败返回非零并清理，不启动日常服务。
 
 ## 上下文与固定预览
 

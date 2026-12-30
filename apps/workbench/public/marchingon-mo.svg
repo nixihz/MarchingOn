@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="MarchingOn">
+  <rect width="100" height="100" fill="#fff"/>
+  <path fill="#242424" d="M6 70V30H16.5L28 55.5 39.5 30H50V70H42V43.5L31 67H25L14 43.5V70Z"/>
+  <path fill="#E31937" fill-rule="evenodd" transform="translate(-213 18)" d="M287 11.2a20.8 20.8 0 1 1 0 41.6 20.8 20.8 0 1 1 0-41.6ZM275 29.1H289.5L284.3 23.9 288.4 19.8 300.6 32 288.4 44.2 284.3 40.1 289.5 34.9H275Z"/>
+</svg>
