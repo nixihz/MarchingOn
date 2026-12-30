@@ -8,6 +8,7 @@ import { createApp } from '../server/app.mjs';
 import { createContextSources } from '../server/context-sources.mjs';
 import { createContextRetrieval } from '../server/project-context.mjs';
 import { createContextAssemblyManager } from '../server/context-assembly-manager.mjs';
+import { createKnowledgeManager } from '../server/knowledge-manager.mjs';
 import { createProjectSetupManager } from '../server/project-setup-manager.mjs';
 import { createHostedIdentity } from '../server/hosted-identity.mjs';
 import { openStore } from '../server/store.mjs';
@@ -22,12 +23,12 @@ async function loopback(t, server) {
   await once(server, 'listening');
   t.after(async () => {
     server.closeAllConnections();
-    await new Promise(done => server.close(done));
+    if (server.listening) await new Promise(done => server.close(done));
   });
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-export async function start(t, { hosted = true, publishKeys = () => true, distDir, enableProjectImports = false, accessConfig, mcpGroups, legacyOwnerActor, teamBootstrapSubject } = {}) {
+export async function start(t, { hosted = true, publishKeys = () => true, distDir, enableProjectImports = false, enableRootKnowledge = false, volume, projectRoot, accessConfig, mcpGroups, legacyOwnerActor, teamBootstrapSubject } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const kid = 'test-signing-key';
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, use: 'sig', alg: 'EdDSA' };
@@ -36,18 +37,29 @@ export async function start(t, { hosted = true, publishKeys = () => true, distDi
     res.end(JSON.stringify({ keys: [jwk] }));
   }));
   const root = await mkdtemp(join(tmpdir(), 'marchingon-profile-'));
-  const dbPath = join(root, 'workbench.sqlite');
-  const store = openStore({ projectRoot: root, dbPath, accessConfig });
+  const dbPath = join(volume ?? root, 'workbench.sqlite');
+  const store = openStore({ projectRoot: projectRoot ?? root, dbPath, accessConfig });
   const env = { MARCHINGON_IDENTITY_ISSUER: issuer, MARCHINGON_IDENTITY_AUDIENCE: 'marching-on',
     MARCHINGON_IDENTITY_JWKS_URL: `${jwks}/.well-known/jwks.json`, MARCHINGON_IDENTITY_VERSION: '1' };
   const projectSetupManager = enableProjectImports ? createProjectSetupManager({ store, registry: { list: () => [] } }) : null;
-  const contextSources = enableProjectImports ? createContextSources({ projectRoot: root, catalog: [] }) : undefined;
+  const contextSources = enableProjectImports || enableRootKnowledge ? createContextSources({ projectRoot: root, catalog: [],
+    ...(enableRootKnowledge && { knowledge: store.knowledge }) }) : undefined;
+  const knowledgeManager = enableRootKnowledge ? createKnowledgeManager({ store, contextSources }) : undefined;
   const contextAssemblyManager = enableProjectImports ? createContextAssemblyManager({ store, contextSources, projectSetupManager,
     retrieval: createContextRetrieval({ targets: [], projectImports: store.projectImports }) }) : null;
-  const origin = await loopback(t, createApp({ store, mcpGroups, legacyOwnerActor, teamBootstrapSubject, distDir: distDir ?? root, contextSources, contextAssemblyManager, projectSetupManager,
+  const app = createApp({ store, mcpGroups, legacyOwnerActor, teamBootstrapSubject, distDir: distDir ?? root, contextSources, contextAssemblyManager, projectSetupManager, knowledgeManager,
     ...(hosted ? { hostedOrigin, hostedIdentity: createHostedIdentity(env) } : {}),
-  }));
-  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  });
+  const origin = await loopback(t, app);
+  let stopped = false;
+  async function stop() {
+    if (stopped) return;
+    stopped = true;
+    app.closeAllConnections();
+    if (app.listening) await new Promise(done => app.close(done));
+    store.close();
+  }
+  t.after(async () => { await stop(); await rm(root, { recursive: true, force: true }); });
   function signed(target, claims = {}) {
     const iat = Math.floor(Date.now() / 1000);
     const body = encoded({ ver: 1, iss: issuer, aud: 'marching-on', sub: 'hosted-user:733fcb24-fc26-5706-9e57-88d36271eff7',
@@ -56,7 +68,7 @@ export async function start(t, { hosted = true, publishKeys = () => true, distDi
     const signingInput = `${encoded({ alg: 'EdDSA', typ: 'JWT', kid })}.${body}`;
     return `${signingInput}.${sign(null, Buffer.from(signingInput), privateKey).toString('base64url')}`;
   }
-  return { url: path => `${origin}${path}`, projectId: store.project.id, signed, dbPath, root, store };
+  return { url: path => `${origin}${path}`, projectId: store.project.id, signed, dbPath, root, store, stop };
 }
 
 export const headersFor = token => ({ 'x-marchingon-identity': token });
