@@ -1,16 +1,20 @@
+import { recordIssue } from '../work-input.mjs';
 import { registerWorkTools } from './work-tools.mjs';
 import { registerBranchTools } from './branch-tools.mjs';
+import { registerReuseTools } from './reuse-tools.mjs';
 import { registerMonoTools } from '../mono-tools.mjs';
 import { McpServer } from '@modelcontextprotocol/server';
 import * as zod from 'zod';
-import { analysisSummary, pendingDecisions, readProgress, taskSummary, waitForProgress } from './harness-progress.mjs';
+import { taskStatuses, summarizeWork } from '../../contracts/work-records.ts';
+import { accepted } from '../../contracts/workflow-progress.ts';
+import { analysisSummary, completionPending, pendingDecisions, readAcceptance, readProgress, taskSummary, waitForProgress, workSummary } from './harness-progress.mjs';
 
 const id = zod.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const version = zod.int().positive().describe('使用工作台回执中的任务 version，不是 scopeVersion。');
 const requestId = zod.string().regex(/^[A-Za-z0-9_-]{8,128}$/).describe('为本次操作生成唯一标识；回执不明时保持原标识和原输入。');
 const text = limit => zod.string().trim().max(limit);
 const taskPath = taskId => `/api/tasks/${taskId}`;
-const taskStatus = zod.enum(['draft', 'active', 'blocked', 'archived']);
+const taskStatus = zod.enum(taskStatuses);
 const projectHint = '仓库 AGENTS.md 中「MarchingOn 项目：」声明的正式项目 ID 或精确名称。不要传入资料 ID、工程配置或路径。';
 const projectInstructions = '同一连接可用于多个项目。由宿主读取当前仓库 AGENTS.md 的「MarchingOn 项目：<ID 或名称>」声明，每次调用传 project。'
   + '取得正式项目 ID 后沿用该 ID。缺少声明且用户未指定项目、声明冲突或项目无权访问时先核对，不猜测目录或沿用上次项目。';
@@ -72,19 +76,27 @@ async function resolveProject(requestTo, origin, signal, { project, taskId }) {
   const api = bounded => requestTo(origin, bounded, projectId);
   const link = ({ id: taskId, taskPath }) => taskPath ? origin + taskPath : `${origin}/${multiple ? '?project=' + encodeURIComponent(projectId) : ''}#task=${encodeURIComponent(taskId)}`;
   const progress = (taskId, bounded = signal) => readProgress(taskPath(taskId), link, api(bounded), bounded, selected.managed);
-  return { projectId, link, api: api(signal), signal, progress };
+  const permissions = selected.access?.permissions ?? selected.grantedOperations ?? null;
+  const roles = selected.access ? [...new Set(selected.access.memberships.map(item => item.role))] : null;
+  const connection = { instance: new URL(origin).origin, projectId, projectName: selected.name, permissions, roles };
+  return { projectId, link, api: api(signal), signal, progress, connection };
 }
 
 export function createHarnessServer(origin, requestTo, monoOnly = false) {
   const server = new McpServer({ name: 'marchingon', version: '0.3.0' }, {
-    instructions: projectInstructions + (monoOnly ? '从项目和目标开始，先调用 discover_workflows，再用流程版本读取 get_workflow，按 manualVersion 调用 get_mono_entry。遇到歧义、缺失或冲突时交给用户确认。' : '用户指定 MarchingOn 或项目声明接入时，先用 get_context 获取工作依据。继续已有工作用 resume_work，查看待办用 list_my_work。'
-      + '开发分支上由宿主核对仓库和 Git 分支，用 get_context 的 git 参数匹配知识分支；也可指定 knowledgeBranchId。多匹配先确认。分支内容不作为正式 basis。合并知识必须先核对代码合并依据和用户授权。'
-      + '简单查询只读。产生持续目标、明确决定、成果、阻塞或待办时先查重，在各节点主动调用 record_progress，沿用任务 ID、scopeVersion 和 basis。'
-      + '有歧义先确认。只存接续所需事实与引用，遵守用户只读要求。工具不可用时说明未同步的内容。'
-      + '工程进度可读 get_task_progress；跟进一次变化用 wait_task_progress，不要开启无限等待。'
-      + '只有用户明确提出时才改任务状态；状态不代表阶段已完成。'
-      + '对任务草稿不要猜测负责人、来源或业务验收条件。只按用户授权准备资料和执行登记检查。'
-      + '不从技术证据推导业务通过、生产上线或实际采用；必要决定交回 Builder。遇到未知回执，按原输入核对。'),
+    instructions: projectInstructions + (monoOnly
+      ? '只读查询先用 discover_workflows，按流程版本读 get_workflow，按 manualVersion 读 get_mono_entry。遇到歧义或资料冲突先核对。'
+      : '新目标用 get_context，核对流程适用条件和相关任务。只查资料时按需用 get_mono_entry 读取可用原文，不建单。'
+      + '接续已有工作优先用 resume_work，传任务 ID、编号或标题。先核对原范围、依据变化、有效决定、成果、阻塞和待办。多项匹配先确认，禁止重复建单。'
+      + '查看待办用 list_my_work，工程阶段用 get_task_progress，跟进一次变化用 wait_task_progress。'
+      + '持续工作按授权用 record_progress 记录关键节点。首次用 title 和 goal，接续沿用 taskId、scopeVersion 和原 basis。成果写位置和版本，阻塞写缺口，待决定或验收用 next_step。'
+      + '只记录已确认决定。解决阻塞或待办后用 correction 引用原记录并传 resolved=true。关闭待验收事项时按负责人实际结论传 acceptanceResult，未通过或未确认不能标记完成。复验时用 recheckOf 引用对应的关闭记录。回执未知先回读，重放保留原输入和 requestId。'
+      + '仅记录需求时保留草稿。执行已授权的工作时，实际开始或恢复推进用 active，无法继续用 blocked。核对 statusAdvice 和最新 task.version，用 update_task 同步状态。只读、仅记事或重放不改状态。'
+      + '核对目标、必要验证及所需人工验收均已通过才用 completed。成果记录不能证明验收。未解决的阻塞、待决定或待验收先处理。归档或重新推进已完成事项须用户明确要求。分开报告技术检查、上线结果和业务验收。'
+      + '核对仓库和 Git 分支后用 get_context 的 git 参数匹配知识分支。分支版本不能作为正式 basis。合并须核对代码合并依据和用户授权。'
+      + '新目标遇到 relatedTemplates 时先查重，再用 get_project_template 核对适用性，未经授权不建单。接续时按 reuse.suggestedRead 核对原实例、资料和证据。'
+      + '复用中心用 list_knowledge_sources、list_capabilities、list_project_templates、list_onboarding 按项目查阅。按授权维护，评审和评分注明真实依据，执行与删除前核对影响。'
+      + '只使用当前连接提供的工具。缺少入口时说明缺口，保留原任务库。'),
     // 允许完整的百步流程和逐项冲突裁决；HTTP 入口仍限制请求体为 256 KiB。
     maxToolInputElements: 65536,
   });
@@ -93,16 +105,30 @@ export function createHarnessServer(origin, requestTo, monoOnly = false) {
     server.registerTool(name, { description, inputSchema: zod.strictObject({ ...schema, project }),
       annotations: { readOnlyHint: readOnly, openWorldHint: false } }, async (input, context) => {
       try {
+        if (name === 'record_progress') {
+          const issue = recordIssue(input);
+          if (issue) throw new HarnessError('invalid_input', issue.message, { field: issue.field });
+        }
         const scope = await resolveProject(requestTo, origin, context.mcpReq.signal, input);
         // 新增的 project 只用于路由。原先就需要它的工具仍保留原值，避免改变工作记录的重放指纹。
         const { project: _project, ...fields } = input;
         const value = await handler(schema.project ? input : fields, scope.api, scope);
+        if (name === 'discover_workflows') {
+          const { permissions } = scope.connection;
+          const canRecordProgress = monoOnly ? false : permissions?.includes('task.create') ?? null;
+          value.connection = { ...scope.connection, mode: monoOnly ? 'mono' : 'full', canRecordProgress,
+            guidance: monoOnly ? '只读接入。需要记录工作时请核对完整接入配置和项目权限。'
+              : canRecordProgress === false ? '当前身份只可读取工作，请联系项目负责人核对成员权限。'
+                : '请对照当前客户端实际可见的工具。未提供的权限或宿主状态标为未知，不做写入测试。' };
+        }
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
       } catch (error) {
         const value = error instanceof HarnessError ? error.data : context.mcpReq.signal.aborted
           ? { code: 'cancelled', message: '已取消本次等待或读取。取消不会停止已启动的工作台操作。' }
           : { code: 'invalid_workbench_response',
           message: '工作台返回无法使用的记录。请回读任务状态，不要换标识重发写入。' };
+        if (name === 'discover_workflows' && ['project_not_found', 'project_forbidden'].includes(value.code))
+          value.message = '无法读取指定项目。请核对仓库声明、实例和当前身份的项目权限，联系负责人确认。';
         if (name === 'record_progress' && value.code === 'workbench_unavailable' && !value.requestId) {
           value.requestId = input.requestId;
           value.message += '本次工作记录未同步，请保留原请求。';
@@ -116,6 +142,7 @@ export function createHarnessServer(origin, requestTo, monoOnly = false) {
   if (monoOnly) return server;
   registerBranchTools(tool);
   registerWorkTools(tool);
+  registerReuseTools(tool);
   tool('list_tasks', '按标题、负责人或目标查找工作任务。先找已有任务，不从聊天创建重复任务。',
     { query: text(200).optional(), status: taskStatus.optional(),
       offset: zod.int().nonnegative().optional() }, async ({ query = '', status, offset = 0 }, api, { link }) => {
@@ -127,13 +154,13 @@ export function createHarnessServer(origin, requestTo, monoOnly = false) {
       return { tasks: page, total: matches.length, nextOffset: offset + page.length < matches.length ? offset + page.length : null };
     });
 
-  tool('get_task', '读取已有目标、验收、待决事项和上下文包版本。不返回资料文件正文。',
+  tool('get_task', '读取目标、验收、工作摘要及上下文包版本。接续时优先用 resume_work 核对历史和依据变化。',
     { taskId: id }, async ({ taskId }, api, { link }) => {
       const [{ task }, { bundles }] = await Promise.all([api(taskPath(taskId)), api(`${taskPath(taskId)}/bundles`)]);
       return { task: { ...taskSummary(task), goal: task.goal, acceptance: task.acceptance, source: task.source,
         projectBinding: task.projectBinding ?? null, contexts: task.contexts,
         pendingDecisions: pendingDecisions(task), url: link(task) },
-      bundles: bundles.slice(0, 20).map(bundleSummary) };
+      work: workSummary(task), bundles: bundles.slice(0, 20).map(bundleSummary) };
     });
 
   tool('get_task_progress', '读取与网页一致的推进阶段、建议下一步、负责人、待决事项和证据引用。返回供跟进使用的 observation。',
@@ -171,7 +198,7 @@ export function createHarnessServer(origin, requestTo, monoOnly = false) {
         projectBinding: task.projectBinding ?? null, url: link(task) } };
     }, false);
 
-  tool('update_task', '保存用户明确提供的任务信息或明确要求的状态。不代答决定、不确认验收或发布；修改目标或验收会使旧范围依据过期。',
+  tool('update_task', '更新明确提供的任务字段，或按授权同步 Issue 状态。实际执行用 active，受阻用 blocked，目标和必要验证及人工验收通过才用 completed。归档和重新推进须明确要求。修改目标或验收会使旧范围依据过期。',
     { taskId: id, version, title: text(200).min(1).optional(), goal: text(10000).optional(),
       acceptance: text(10000).optional(), owner: text(200).optional(), source: text(2000).optional(), status: taskStatus.optional() },
     async ({ taskId, version: expectedVersion, ...changes }, api, { link }) => {
@@ -182,6 +209,18 @@ export function createHarnessServer(origin, requestTo, monoOnly = false) {
       if (current.version !== expectedVersion)
         throw new HarnessError('version_conflict', '任务已更新。请回读并核对用户要修改的字段。');
       const unchanged = fields.every(([field, value]) => current[field] === value);
+      if (current.status !== 'completed' && changes.status === 'completed') {
+        const pending = completionPending(summarizeWork(current));
+        if (pending) throw new HarnessError('completion_pending', pending);
+        if (['goal', 'acceptance'].some(key => key in changes && changes[key] !== current[key]))
+          throw new HarnessError('completion_pending', '范围已变化，请先保存新范围并核对当前成果。');
+        if (!current.workOnly) {
+          const acceptance = await readAcceptance(api, path, current);
+          if (acceptance.taskVersion !== current.version) throw new HarnessError('version_conflict', '验收记录已变化，请重新核对任务。');
+          if ((current.acceptance || acceptance.checklist) && !accepted(acceptance, current))
+            throw new HarnessError('completion_pending', '当前成果的人工验收尚未通过，请核对验收清单。');
+        }
+      }
       const task = unchanged ? current : (await api(path, { version: expectedVersion, ...changes }, 'PATCH')).task;
       return { task: { ...taskSummary(task), goal: task.goal, acceptance: task.acceptance, source: task.source,
         url: link(task) }, unchanged };

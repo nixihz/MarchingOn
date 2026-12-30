@@ -6,18 +6,20 @@ import { createHarnessServer, HarnessError, scopedRequest } from './harness-tool
 export const hostedMcpPath = '/api/mcp';
 const id = '[A-Za-z0-9_-]{1,128}';
 const task = `/api/tasks/${id}`;
-const reads = new RegExp(`^${task}(?:/(?:bundles|runs)(?:/${id})?|/(?:context-targets|engineering|incidents|browser-verifications|acceptance|delivery-outcomes)|/implementations\\?view=progress|/revisions/${id})?$`);
+const reads = new RegExp(`^${task}(?:\\?basis=1|/(?:bundles|runs)(?:/${id})?|/(?:context-targets|engineering|incidents|browser-verifications|acceptance|delivery-outcomes)|/implementations\\?view=progress|/revisions/${id})?$`);
 const writes = new RegExp(`^${task}/(?:context-assemblies(?:/${id}/apply)?|runs|revisions|operations)$`);
 const taskRecord = new RegExp(`^${task}$`);
 const branchPath = new RegExp(`^/api/mono/${id}/branches$`);
 const branchDetail = new RegExp(`^/api/mono/${id}/branches\\?id=${id}$`);
+const reuseReads = new RegExp(`^/api/(?:knowledge(?:/${id}(?:\\?content=1)?)?|capability-versions(?:/${id}(?:/impact)?)?|evaluations/${id}|templates(?:/${id}|\\?goal=[^&#]+)?|onboarding(?:/${id}|\\?archived=1)?)$`);
+const reuseWrites = new RegExp(`^/api/(?:knowledge(?:/${id}/(?:capture|proposals|report|reviews|revise|delete))?|capability-versions(?:/${id}/(?:evaluations|enable|disable|edit|delete))?|evaluations/${id}/(?:grade|cancel)|templates(?:/${id}/(?:transition|instantiate|revise))?|onboarding/${id})$`);
 const catalogs = new Set(['/api/tasks', '/api/projects', '/api/project-setups', '/api/context-projects', '/api/execution-targets']);
 
 function allows(method, path) {
   if (branchPath.test(path)) return method === 'GET' || method === 'POST';
   if (method === 'GET' && branchDetail.test(path)) return true;
-  if (method === 'GET') return catalogs.has(path) || reads.test(path) || /^\/api\/mono\/(discover|workflow|entry)\?/.test(path);
-  if (method === 'POST') return path === '/api/tasks' || path === '/api/work/records' || writes.test(path);
+  if (method === 'GET') return catalogs.has(path) || reads.test(path) || reuseReads.test(path) || /^\/api\/mono\/(discover|workflow|entry)\?/.test(path);
+  if (method === 'POST') return path === '/api/tasks' || path === '/api/work/records' || writes.test(path) || reuseWrites.test(path);
   return method === 'PATCH' && taskRecord.test(path);
 }
 

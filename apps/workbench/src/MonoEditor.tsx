@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { WorkflowGraph } from './WorkflowGraph';
 import { Plus, Trash2, X } from 'lucide-react';
+import type { ProjectTemplate } from './types';
 import { request } from './api';
 import { changeBranch, errorMessage, type Branch, type BranchDetail, type Publication, type Selection, type Step } from './mono-model';
 
@@ -76,15 +77,20 @@ export function MonoEditor({ library, selection, existing, projectId, onChange, 
   const entry = selection.kind === 'entry' ? selection.value : null;
   const flow = selection.kind === 'workflow' ? selection.value : null;
   const [source, setSource] = useState(entry && 'sourceId' in entry ? entry.sourceId : '');
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    if (flow) {
+      void request<{ templates: ProjectTemplate[] }>('/api/templates').then(result => setTemplates(result.templates)).catch(() => setTemplates([]));
+      return;
+    }
     if (!entry) return;
     request<{ sources: Source[] }>('/api/context-sources')
       .then(data => setSources(data.sources.filter(s => s.origin === 'project')))
       .catch(reason => setError(errorMessage(reason)));
-  }, [entry]);
+  }, [entry, flow]);
   const selected = sources.find(s => s.id === source);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -99,7 +105,7 @@ export function MonoEditor({ library, selection, existing, projectId, onChange, 
       const value = entry ? { id, summary: field('title'), scope: field('scope'),
         ...(source ? { sourceId: source } : { content: field('content') }) } : {
         id, title: field('title'), appliesTo: field('scope'), keywords: split(field('keywords')),
-        inputs: split(field('inputs')), completion: field('completion'),
+        inputs: split(field('inputs')), templateId: field('templateId') || undefined, completion: field('completion'),
         instructions: field('instructions') || undefined, outputFormat: field('outputFormat') || undefined,
         notes: field('notes') || undefined,
         steps: data.getAll('steps').map((step, index) => {
@@ -155,6 +161,11 @@ export function MonoEditor({ library, selection, existing, projectId, onChange, 
       <label>工作指令<textarea name="instructions" maxLength={2000} defaultValue={flow.instructions} /></label>
       <label>匹配关键词（逗号分隔）<input required name="keywords" defaultValue={flow.keywords.join('，')} /></label>
       <label>输入（逗号分隔）<input name="inputs" defaultValue={flow.inputs.join('，')} /></label>
+      <label>项目模板版本（可选）<select name="templateId" defaultValue={flow.templateId ?? ''}>
+        <option value="">无模板引用</option>
+        {flow.templateId && !templates.some(item => item.id === flow.templateId) && <option value={flow.templateId}>保留现有引用</option>}
+        {templates.filter(item => item.usable || item.id === flow.templateId).map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
+      </select></label>
       <Steps onChange={onChange} initial={flow.steps} library={library} />
       <label>产出格式<textarea name="outputFormat" maxLength={2000} defaultValue={flow.outputFormat} /></label>
       <label>经验与注意事项<textarea name="notes" maxLength={2000} defaultValue={flow.notes} /></label>

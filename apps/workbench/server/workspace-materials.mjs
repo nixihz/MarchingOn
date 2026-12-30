@@ -1,3 +1,4 @@
+import { placeholder } from './mono-setup.mjs';
 import { createHash } from 'node:crypto';
 import { importLimits } from '../contracts/project-imports.ts';
 import { contextSourceReader, FILE_LIMIT } from './context-sources.mjs';
@@ -70,7 +71,7 @@ export function workspaceMaterials(store, linkedImports) {
     for (const { id } of local.listActive()) if (!selected || selected.has(id)) collect(local.snapshot(id));
     for (const item of activeLinks(selected)) collect(item);
     return ids ? ids.map(id => sources.get(id)).filter(Boolean) : [...sources.values()];
-  });
+  }, store.knowledge);
   return { projectImports, contextSources };
 }
 
@@ -90,7 +91,7 @@ export function initializeWorkspaceMono(store, snapshot) {
     }
   }
   if (!entries.length) {
-    const content = '# 项目说明\n\n请补充本项目的目标、范围与开发约定。已有只读资料可在编辑文档时选择为正文来源。';
+    const content = placeholder;
     entries.push({ id: 'overview', summary: '项目说明', scope: '项目目标、范围与开发约定',
       path: '手册 / 项目说明', content, sha256: sha256(content) });
   }

@@ -116,3 +116,10 @@
   .mo-pane :is(input, textarea, select), .mo-search input { font-size: 16px; }
   .mo-command { align-items: flex-start; flex-direction: column; }
 }
+.mo-setup { margin: 16px auto; max-width: 840px; padding-inline-start: 14px; border-inline-start: 3px solid #b7791f; line-height: 1.65; overflow-wrap: anywhere; }
+.mo-setup p { margin-block: 10px; }
+.mo-setup :is(a, button) { display: inline-flex; margin-inline-start: 6px; }
+.mo-foot { overflow-wrap: anywhere; }
+.mo-agent pre, .mo-command code { overflow-wrap: anywhere; min-width: 0; }
+.mo-check textarea { display: block; line-height: 1.6; margin-block: 12px; resize: vertical; }
+.mo-check [role=status] { color: var(--muted); font-size: 14px; }

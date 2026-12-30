@@ -160,7 +160,11 @@ export default function ProjectAccess(props: { project: Project; onRefresh: () =
       <header><h1>成员与权限</h1><button type="button" className="button" onClick={onTeams}>管理工作区成员</button></header>
       <p>{project.teamName} / {project.name} · 成员和用户组由工作区统一维护，角色仅对本项目生效。</p>
       <section><h2>我的项目权限</h2>
-        <p>{project.access.memberships.map(item => `${item.name} · ${roleNames[item.role]}`).join('，')}</p>
+        <ul aria-label="我的授权来源">{project.access.memberships.map(item => <li key={item.groupId}>
+          {item.kind === 'member' ? '个人授权' : '用户组授权'} · {item.name} · {roleNames[item.role]}
+        </li>)}</ul>
+        <p>权限来自仍有效的授权。移除一项后，可刷新核对剩余来源。项目授权、平台准入和个人 MCP Token 分开管理。</p>
+        <button type="button" className="button" onClick={onRefresh}>重新核对我的权限</button>
         <p>{project.access.permissions.map(op => permissionNames[op]).join('、')}</p>
       </section>
       <TeamManager teamId={project.teamId} projectId={project.id} onChanged={onRefresh} onOpenProject={onTeams} />

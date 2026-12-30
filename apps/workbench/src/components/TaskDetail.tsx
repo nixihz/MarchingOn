@@ -17,6 +17,7 @@ import { WorkflowPanel } from './WorkflowPanel';
 import './task-navigation.css';
 
 const ContextBundles = lazy(() => import('./ContextBundles').then(module => ({ default: module.ContextBundles })));
+const BundleRecord = lazy(() => import('./ContextBundles').then(module => ({ default: module.BundleRecord })));
 const AgentRuns = lazy(() => import('./AgentRuns').then(module => ({ default: module.AgentRuns })));
 const EngineeringPanel = lazy(() => import('./EngineeringPanel').then(module => ({ default: module.EngineeringPanel })));
 const ReleasePanel = lazy(() => import('./ReleasePanel').then(module => ({ default: module.ReleasePanel })));
@@ -215,7 +216,9 @@ export function TaskDetail({ task, destinations, readOnly = false, managed = fal
         <button type="button" className={pendingCount ? 'has-pending' : ''} onClick={() => openTab('decisions')}>待决定 <strong>{pendingCount}</strong></button>
       </div>}
     </div>
-    <WorkHistory task={task} />
+    {task.workOnly && task.events.some(event => event.type === 'bundle.created') &&
+      <TemplateMaterials key={task.id} task={task} />}
+    <WorkHistory task={task} readOnly={readOnly} onUpdated={onTaskUpdated} />
     {!task.workOnly && <>
     <div className="tabs task-stage-tabs" role="tablist" aria-label="Issue 阶段">
       {taskStageGroups.map((item, index) => <button key={item.id} ref={el => { groupRefs.current[index] = el; }}
@@ -246,6 +249,18 @@ export function TaskDetail({ task, destinations, readOnly = false, managed = fal
     </div>
     </>}
   </article>;
+}
+
+function TemplateMaterials({ task }: { task: Task }) {
+  const read = useRead(useCallback((signal: AbortSignal) => api.listBundles(task.id, signal), [task.id, task.version]));
+  return <section className="work-history" aria-label="模板资料快照">
+    <h2>模板资料快照</h2>
+    {read.error ? <p role="alert">{read.error} <button className="text-button" onClick={read.reload}>重新读取</button></p>
+      : read.loading ? <p role="status">正在读取资料…</p>
+        : <DeferredContent loading="正在打开快照…">
+          {read.data?.map(bundle => <BundleRecord key={bundle.id} bundle={bundle} currentScope={task.scopeVersion} />)}
+        </DeferredContent>}
+  </section>;
 }
 
 function PanelHeading({ title, description, action, onAction }: { title: string; description: string; action?: string; onAction?: () => void }) {

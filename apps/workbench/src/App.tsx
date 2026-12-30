@@ -1,3 +1,4 @@
+import { WorkspaceStart } from './components/WorkspaceStart';
 import { lazy, useState } from 'react';
 import { canDeleteLegacyTask } from '../contracts/project-access.ts';
 import { Bot, BookOpen, BookOpenText, Building2, Library, Network, FolderCheck, ListTodo, Plus, Users, X } from 'lucide-react';
@@ -95,9 +96,12 @@ export default function App() {
     <a className="button" href={location.pathname + location.search}>返回 Issue 列表</a>
   </main>;
 
-  return <div className={`app-shell${showingDetail ? ' showing-detail' : ''}`}>
+  const showingStart = view === 'tasks' && !loading && !selected && !taskLocation.selection;
+  return <div className={`app-shell${showingDetail ? ' showing-detail' : ''}${showingStart ? ' showing-start' : ''}`}>
     <aside className="sidebar" aria-label="项目导航">
-      <a href={project ? '/?project=' + encodeURIComponent(project.id) : '/'} className="brand">MarchingOn</a>
+      <a href={project ? '/?project=' + encodeURIComponent(project.id) : '/'} className="brand">
+        <img src="/marchingon-wordmark.svg" alt="MarchingOn" width="352" height="72" />
+      </a>
       <ProjectSwitcher {...switcher} />
       <WorkspaceLinks current={view} onOpen={openWorkspace} />
     </aside>
@@ -118,7 +122,7 @@ export default function App() {
           onChanged={() => void load()} onOpenProject={id => switchProject(id, 'tasks')} />
       </DeferredContent> : view === 'manual' ? <DeferredContent key="manual" loading="正在加载使用手册…">
         <UserManual role={manualRole} />
-      </DeferredContent> : !project ? <main className="welcome" role="status">{loading ? '正在读取项目…' : '请从左上角选择可访问的项目。'}</main>
+      </DeferredContent> : !project ? <main className="welcome" role="status">{loading ? '正在读取项目…' : <><p>请从项目菜单选择可访问的项目。</p><button className="button" onClick={() => openTeams()}>查看工作区与成员身份</button></>}</main>
       : libraryView ? <DeferredContent loading="正在读取项目资料…">
         <Mono key={[project.id, libraryView, knowledgeBranch].join(':')} project={project} view={libraryView} dirty={dirty}
           branchId={knowledgeBranch} switchBranch={id => openLibrary(libraryView, undefined, id)}
@@ -144,7 +148,8 @@ export default function App() {
             onInspect={() => void inspect(selected)} inspecting={inspecting.has(selected.id)}
             onExport={() => void exportTask(selected)} exporting={exporting.has(selected.id)} />
             : !loading && taskLocation.selection ? <div className="welcome" role="status">找不到这个 Issue，请从列表选择可访问的 Issue。</div>
-            : <div className="welcome"><EmptyState title={loading ? '正在读取工作台' : canCreate ? '从一个明确目标开始' : '暂无可见 Issue'} action={!loading && canCreate ? <button className="button primary" type="button" onClick={() => create()}><Plus size={17} />创建第一个 Issue</button> : null}>{loading ? '正在读取 Issue 记录。' : canCreate ? '把目标、上下文和依据放在同一个 Issue 里，让工作可以持续推进。' : '可在成员与权限中核对项目角色。'}</EmptyState></div>}
+            : <div className="welcome">{loading ? <EmptyState title="正在读取工作台">正在读取 Issue 记录。</EmptyState>
+              : <WorkspaceStart key={project.id} project={project} open={openLibrary} permissions={() => openMembers(true)} />}</div>}
         </div>
       </main>}
     </div>

@@ -82,7 +82,7 @@ export function createTeamStore(db) {
   const member = db.prepare('SELECT id FROM team_principals WHERE team_id=? AND subject=?');
   const group = db.prepare('SELECT id FROM team_principals WHERE team_id=? AND subject IS NULL AND id=?');
   const userGrants = db.prepare(`${effective}
-    SELECT p.id AS groupId, p.name, e.role, t.version FROM effective e
+    SELECT p.id AS groupId, p.name, e.role, t.version, CASE WHEN p.subject IS NULL THEN 'group' ELSE 'member' END AS kind FROM effective e
     JOIN teams t ON t.id=e.team_id JOIN team_principals p ON p.team_id=t.id AND p.id=e.principal_id
     WHERE e.project_id=? AND t.issuer=? AND e.subject=? ORDER BY p.rowid`);
   const unowned = db.prepare(`${effective}
@@ -93,7 +93,7 @@ export function createTeamStore(db) {
   function summary({ issuer, subject }, projectId) {
     const rows = userGrants.all(projectId, issuer, subject);
     if (!rows.length) throw denied();
-    const memberships = rows.map(({ groupId, name, role }) => ({ groupId, name, role }));
+    const memberships = rows.map(({ groupId, name, role, kind }) => ({ groupId, name, role, kind }));
     const permissions = operations.filter(op => rows.some(item => rolePermissions[item.role].includes(op)));
     return { version: rows[0].version, memberships, permissions };
   }

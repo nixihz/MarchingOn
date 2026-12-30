@@ -1,4 +1,5 @@
 import { ContractError, integer, requestIdSchema, s, text, type Infer } from './codec.ts';
+import { taskStatuses } from './work-records.ts';
 export { receiptRequestIdSchema } from './codec.ts';
 
 const id = text();
@@ -24,7 +25,7 @@ const revisionSchema = s.object({
 export const taskSchema = s.object({
   taskNumber: s.optional(integer(100)),
   id, projectId: id, projectBinding: s.optional(s.nullable(projectBindingSchema)), title: s.string, goal: s.string,
-  acceptance: s.string, owner: s.string, source: s.string, status: s.enum(['draft', 'active', 'blocked', 'archived']),
+  acceptance: s.string, owner: s.string, source: s.string, status: s.enum(taskStatuses),
   version, scopeVersion: version, createdAt: s.string, updatedAt: s.string,
   contexts: s.array(s.object({ id, title: s.string, source: s.string, notes: s.string, createdAt: s.string })),
   evidence: s.array(s.object({ id, title: s.string, source: s.string, artifactVersion: s.string, result: evidenceResultSchema,

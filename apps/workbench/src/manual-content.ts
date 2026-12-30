@@ -22,6 +22,7 @@ export const manualGuides: Record<ManualRole, Guide> = {
       {
         id: 'conversation', title: '在对话里接续 Issue', path: '已接入 MarchingOn MCP 的 Codex 或 Claude Code',
         steps: [
+          { label: '先查项目资料。', text: '进入「项目手册」或「Agent 接入」试读。首次提问无需建 Issue。观察者可读资料和流程，需记录进展时请申请成员权限。独立资料项目可用外部 Agent，不需要先配置工作台执行宿主。' },
           { label: '首次连接托管工作台。', text: '点击工作台右上角「MCP 接入」，生成个人 Token，复制 Codex 或 Claude Code 配置。换设备时可单独撤销旧 Token。' },
           { label: '核对项目。', text: '从左上角的项目菜单切换工作区，再选择项目。在「Agent 接入」复制仓库声明到对应仓库的 AGENTS.md，调用工具时使用声明中的项目 ID。多个项目共用同一个 MCP 连接。' },
           { label: '分享 Issue。', text: '点击 Issue 详情里的短编号即可复制链接。移动个人草稿后，原短链接仍可用。接收人需要相应的访问权限。' },
@@ -106,16 +107,16 @@ export const manualGuides: Record<ManualRole, Guide> = {
       {
         id: 'reuse-assets', title: '维护知识、能力与模板', path: '复用中心',
         steps: [
-          { label: '知识维护。', text: '从已登记来源采集内容，审阅具体版本、指纹和适用范围。来源有变化时重新核对，不把旧评审当作当前结论。' },
-          { label: '能力评测。', text: '为已登记的 Agent 或 Skill 运行固定评测，按实际用例和结果审查；登记方法不等于评测通过。' },
-          { label: '项目模板与 Builder 上手。', text: '核对模板绑定的知识版本和已通过的能力版本。用模板创建真实 Issue 后，从「Builder 上手」查看实际使用记录。' },
+          { label: '知识维护。', text: '用网页或 MCP 新建、修订项目文档，也可以采集已登记的外部资料。核对来源和适用范围后再评审。资料变化或出现冲突时，先复核再复用。未使用的自建文档可删除。' },
+          { label: '能力评测。', text: '没有评测宿主的项目可登记人工方法。可以编辑维护信息或删除未评测、未引用的候选版本。有宿主时，按固定案例评测执行能力，逐项核对实际输出，通过后再启用。' },
+          { label: '项目模板。', text: '同类工作再次出现时，先按用途查模板。纯资料模板只需已评审的知识，执行模板还需已启用的任务分析和独立方案检查能力。核对目标与验收条件后，用冻结版本创建 Issue。' },
+          { label: 'Builder 上手。', text: '从模板开始上手，或从已有记录返回 Issue，核对资料、进度和成果。网页和 MCP 都可更正姓名和岗位、归档或恢复记录。勾选「包含已归档记录」可找回归档项，原 Issue 和证据保持不变。' },
         ],
       },
       {
         id: 'maintain-service', title: '运行和备份本机工作台', path: '本机服务与运行环境',
         steps: [
-          { label: '启动前检查环境。', text: '准备 Node.js 24、pnpm 10 和 Task。在仓库根目录先运行 task setup 和 task build，再运行 task start。需要使用 Agent 时，先按工作台运行说明配置兼容宿主；凭据不录入工作台。' },
-          { label: '可选的兼容 Skill。', text: '在仓库内使用自带的 marchingon Skill；要在仓库外使用，可下载 Codex 安装包，或按 docs/agent-harness.md 建立用户级链接。新开 Codex 会话核对。' },
+          { label: '启动前检查环境。', text: '准备 Node.js 24、pnpm 10 和 Task。在仓库根目录先运行 task setup 和 task build，再运行 task start。需要使用 Agent 时，仅在需要由工作台内运行分析时，按运行说明配置兼容宿主；凭据不录入工作台。' },
           { label: '为对话接入 MCP。', text: '按仓库的 docs/agent-harness.md 将已有工作台实例登记到受信任的本机宿主。验证跨客户端接续时，在 apps/workbench 目录运行 pnpm verify:native-mcp。演练使用独立实例和合成资料。' },
           { label: '备份前正常停止服务。', text: '运行 task stop，核实实际 SQLite 数据库与产物位置。原库与所有项目子库一起备份，不要只复制数据库主文件；Issue JSON 导出不能代替全库备份。' },
           { label: '重启后先核对原记录。', text: '未完成运行不会自动重跑，历史预览不自动恢复。先核对原回执、版本和执行占用，再决定是否重新执行。' },

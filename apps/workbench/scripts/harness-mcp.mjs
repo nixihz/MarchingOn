@@ -45,6 +45,7 @@ function requestTo(origin, signal, project) {
       throw new HarnessError('result_unknown', payload.requestId
         ? '写入回执未确认。请用原 requestId 和原输入核对，不要创建新请求。'
         : path.endsWith('/branches') ? '知识分支写入回执未确认。请先回读分支和主干版本，不要刷新版本后直接重试。'
+        : /^\/api\/(?:capability-versions|evaluations)(?:\/|$)/.test(path) ? '能力或评测写入回执未确认。请回读版本、状态与历史，核对后再操作。'
         : method === 'PATCH' ? '任务更新回执未确认。请先回读任务并核对变更，不要刷新版本后直接重试。'
           : '成果登记回执未确认。请先回读任务成果，核对上下文和实现来源，不要刷新版本后直接重试。',
       { ...(payload.requestId ? { requestId: payload.requestId } : {}), ...(payload.version ? { version: payload.version } : {}) });

@@ -13,7 +13,7 @@ const step = z.strictObject({
   branches: z.array(z.strictObject({ when: text, next: id })).default([]),
 });
 export const workflow = z.strictObject({
-  id, title: text, appliesTo: text, keywords: texts.min(1), inputs: texts,
+  id, title: text, appliesTo: text, keywords: texts.min(1), inputs: texts, templateId: z.uuid().optional(),
   instructions: text.optional(), outputFormat: text.optional(), notes: text.optional(),
   steps: z.array(step).min(1).max(100), completion: text,
 });

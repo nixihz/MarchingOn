@@ -73,7 +73,7 @@ function isNarrowScreen() {
 export function useWorkspaceNavigation(tasks: Task[]) {
   const [navigation, setNavigation] = useState(() => readNavigation());
   const { view, taskLocation, reuseView, manualRole } = navigation;
-  const nextFocus = useRef<'detail' | 'list' | null>(null);
+  const nextFocus = useRef<'detail' | 'list' | 'start-permissions' | null>(null);
   const listScroll = useRef(0);
 
   const dirty = useRef(false);
@@ -95,12 +95,12 @@ export function useWorkspaceNavigation(tasks: Task[]) {
     location.assign(url);
   }
 
-  function navigate(path: string, hash = '', reference?: Navigation['reference'], knowledgeBranch?: string) {
+  function navigate(path: string, hash = '', reference?: Navigation['reference'], knowledgeBranch?: string, keepHistory = false) {
     if (dirty.current && !confirm('放弃未保存的修改？')) return false;
     const project = pageProjectId();
     const search = history.state?.linkedTask && project ? '?project=' + encodeURIComponent(project) : location.search;
     const url = path + search + hash;
-    if (path === location.pathname && !reference && knowledgeBranch === navigation.knowledgeBranch) history.replaceState(null, '', url);
+    if (!keepHistory && path === location.pathname && !reference && knowledgeBranch === navigation.knowledgeBranch) history.replaceState(null, '', url);
     else history.pushState({ reference, knowledgeBranch }, '', url);
     previous.current = { url: location.href, state: history.state };
     return true;
@@ -120,6 +120,7 @@ export function useWorkspaceNavigation(tasks: Task[]) {
       }
       // 工作区可能已更改路径、前缀或归属，不能复用历史条目中的任务 ID。
       if (history.state?.linkedTask) return location.reload();
+      if (history.state?.returnFromStartPermissions) nextFocus.current = 'start-permissions';
       previous.current = { url: location.href, state: history.state };
       setNavigation(readNavigation);
     }
@@ -137,6 +138,10 @@ export function useWorkspaceNavigation(tasks: Task[]) {
     const focus = nextFocus.current;
     if (!focus) return;
     nextFocus.current = null;
+    if (focus === 'start-permissions') {
+      document.getElementById('start-permissions')?.focus();
+      return;
+    }
     const control = focus === 'detail' ? document.getElementById('task-title')
       : document.querySelector<HTMLElement>('.task-row[aria-current="true"]')
         ?? document.querySelector<HTMLElement>('.search-field input');
@@ -182,8 +187,9 @@ export function useWorkspaceNavigation(tasks: Task[]) {
     setNavigation(current => ({ ...current, view: 'projects' }));
   }
 
-  function openMembers() {
-    if (navigate(taskPath, '#members')) setNavigation(readNavigation);
+  function openMembers(fromStart = false) {
+    if (fromStart) history.replaceState({ returnFromStartPermissions: true }, '', location.href);
+    if (navigate(taskPath, '#members', undefined, undefined, fromStart)) setNavigation(readNavigation);
   }
 
   function openTeams(settings = false) {

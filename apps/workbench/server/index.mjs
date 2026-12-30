@@ -73,7 +73,7 @@ const store = openStore({
 });
 store.recoverRuns();
 store.engineering.recoverOperations();
-const contextSources = createContextSources({ projectRoot });
+const contextSources = createContextSources({ projectRoot, knowledge: store.knowledge });
 if (!rehearsal && store.project.name === 'MarchingOn') {
   try { await initializeMono(store, contextSources); }
   catch (error) {

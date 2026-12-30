@@ -1,3 +1,6 @@
+import { workflowMethods } from './workflow-methods.mjs';
+import { compareBasis } from './mono-references.mjs';
+import { summarizeWork } from '../contracts/work-records.ts';
 import { createServer } from 'node:http';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { extname, resolve, relative, isAbsolute } from 'node:path';
@@ -121,12 +124,28 @@ async function staticFile(pathname, distDir, response) {
 }
 
 function projectHandler({ store, distDir, inspectProject = inspectRepository,
-  contextSources = createContextSources({ projectRoot: store.project.rootPath }), runManager = null, engineeringManager = null,
+  contextSources = createContextSources({ projectRoot: store.project.rootPath, knowledge: store.knowledge }), runManager = null, engineeringManager = null,
   releaseManager = null, shipyard = null, feedbackManager = null, executionManager = null,
   knowledgeManager = null, evaluationManager = null, reuseManager = null, contextAssemblyManager = null, projectSetupManager = null,
   implementationManager = null, browserVerificationManager = null, acceptanceManager = null, acceptanceRepairManager = null, projectCheckManager = null,
   quiver = null, projectImports = store.projectImports }) {
   acceptanceManager ??= createAcceptanceManager({ store, engineeringManager, browserVerificationManager, projectCheckManager });
+  async function withChecklist(task) {
+    const checklist = task.acceptanceRecords?.checklists.at(-1);
+    if (task.workOnly || !checklist) return task;
+    if (checklist.scopeVersion === task.scopeVersion && !task.acceptanceRecords.judgments.some(item => item.checklistId === checklist.id))
+      return { ...task, checklistPending: checklist.items.map(item => item.text) };
+    // 工程验收取决于当前成果和证据有效性，不能直接统计历史通过票。
+    try {
+      const view = await acceptanceManager.view(task.id);
+      if (view.taskVersion === task.version && !view.checklistStale)
+        return { ...task, checklistPending: view.items.filter(item => item.status !== 'pass').map(item => item.text) };
+    } catch (error) {
+      // 验收投影暂时不可读时仍返回任务，避免把已保存的编辑误报为失败。
+      if (error.status && error.status < 500 && error.status !== 409) throw error;
+    }
+    return { ...task, checklistPending: ['范围或证据有变化，请重新核对验收清单。'] };
+  }
   const dispatchAcceptance = createAcceptanceRoutes({ manager: acceptanceManager, readBody: body, json });
   const manualRelease = createManualReleaseManager({ store, acceptanceManager, projectSetupManager, shipyard });
   const dispatchManualRelease = createManualReleaseRoutes({ manager: manualRelease, readBody: body, json });
@@ -259,21 +278,26 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
         if (method === 'POST' && effectiveRoute[2] === 'adopt')
           return json(response, 200, await projectSetupManager.adopt(effectiveRoute[1], await body(request)));
       }
-      const knowledgeRoute = path.match(/^\/api\/knowledge(?:\/([^/]+)\/(capture|proposals|reviews|impact))?$/);
+      const knowledgeRoute = path.match(/^\/api\/knowledge(?:\/([\w-]+)(?:\/(capture|proposals|report|reviews|impact|revise|delete))?)?$/);
       if (knowledgeRoute) {
         if (!knowledgeManager) throw new AppError(503, 'knowledge_unavailable', '知识维护模块尚未配置。');
         const [, sourceId, action] = knowledgeRoute;
         if (method === 'GET' && !sourceId) return json(response, 200, await knowledgeManager.list());
+        if (method === 'GET' && !action) return json(response, 200, await knowledgeManager.detail(sourceId, url.searchParams.get('content') === '1'));
+        if (method === 'POST' && action === 'report')
+          return json(response, 201, await knowledgeManager.report(sourceId, await body(request)));
         if (method === 'GET' && action === 'impact') return json(response, 200, await knowledgeManager.impact(sourceId));
+        if (method === 'POST' && (!sourceId || action === 'revise'))
+          return json(response, 201, await knowledgeManager.saveDocument(sourceId, await body(request)));
+        if (method === 'POST' && action === 'delete')
+          return json(response, 200, knowledgeManager.removeDocument(sourceId, await body(request)));
         if (method === 'POST' && ['capture', 'proposals', 'reviews'].includes(action)) {
           const command = { capture: 'capture', proposals: 'propose', reviews: 'review' }[action];
           return json(response, 201, await knowledgeManager[command](sourceId, await body(request)));
         }
       }
-      const capabilityRoute = path.match(/^\/api\/capability-versions(?:\/([^/]+)(?:\/(evaluations|enable|disable|impact))?)?$/);
+      const capabilityRoute = path.match(/^\/api\/capability-versions(?:\/([\w-]+)(?:\/(evaluations|enable|disable|impact|edit|delete))?)?$/);
       if (capabilityRoute) {
-        if (store.project.managed && !capabilityRoute[1] && method === 'GET')
-          return json(response, 200, { capabilities: [], versions: [], host: { installed: false, version: null, message: '此项目未登记评测宿主。' } });
         if (!evaluationManager) throw new AppError(503, 'evaluation_unavailable', '能力评测模块尚未配置。');
         const [, versionId, action] = capabilityRoute;
         if (method === 'GET' && !versionId) return json(response, 200, await evaluationManager.catalog());
@@ -282,6 +306,7 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
         if (method === 'GET' && action === 'impact') return json(response, 200, await evaluationManager.impact(versionId));
         if (method === 'POST' && action) {
           const payload = await body(request);
+          if (['edit', 'delete'].includes(action)) return json(response, 200, store.evaluation.maintain(versionId, action, payload));
           if (action === 'evaluations') return json(response, 202, await evaluationManager.start(versionId, payload));
           if (['enable', 'disable'].includes(action)) return json(response, 200, await evaluationManager[action](versionId, payload));
         }
@@ -298,19 +323,25 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
           return json(response, 200, await evaluationManager.cancel(id));
         }
       }
-      const templateRoute = path.match(/^\/api\/templates(?:\/([^/]+)\/(transition|instantiate))?$/);
+      const templateRoute = path.match(/^\/api\/templates(?:\/([\w-]+)(?:\/(transition|instantiate|revise))?)?$/);
       if (templateRoute) {
         if (!reuseManager) throw new AppError(503, 'reuse_unavailable', '项目复用模块尚未配置。');
         const [, id, action] = templateRoute;
+        if (method === 'GET' && !id && url.searchParams.has('goal'))
+          return json(response, 200, await reuseManager.relatedTemplates(url.searchParams.get('goal')));
         if (method === 'GET' && !id) return json(response, 200, await reuseManager.listTemplates());
+        if (method === 'GET' && !action) return json(response, 200, await reuseManager.getTemplate(id));
         if (method === 'POST' && !id) return json(response, 201, await reuseManager.createTemplate(await body(request)));
+        if (method === 'POST' && action === 'revise') return json(response, 201, await reuseManager.createTemplate(await body(request), id));
         if (method === 'POST' && action) return json(response, action === 'instantiate' ? 201 : 200,
           await reuseManager[action === 'instantiate' ? 'instantiate' : 'transitionTemplate'](id, await body(request)));
       }
-      const onboardingRoute = path.match(/^\/api\/onboarding(?:\/([^/]+))?$/);
-      if (method === 'GET' && onboardingRoute) {
+      const onboardingRoute = path.match(/^\/api\/onboarding(?:\/([\w-]+))?$/);
+      if (onboardingRoute && (method === 'GET' || (method === 'POST' && onboardingRoute[1]))) {
         if (!reuseManager) throw new AppError(503, 'reuse_unavailable', '项目复用模块尚未配置。');
-        return json(response, 200, onboardingRoute[1] ? await reuseManager.getOnboarding(onboardingRoute[1]) : await reuseManager.listOnboarding());
+        if (method === 'POST') return json(response, 200, reuseManager.updateOnboarding(onboardingRoute[1], await body(request)));
+        return json(response, 200, onboardingRoute[1] ? await reuseManager.getOnboarding(onboardingRoute[1])
+          : await reuseManager.listOnboarding(url.searchParams.get('archived') === '1'));
       }
       if (method === 'GET' && ['/api/execution-projects', '/api/executors', '/api/resources', '/api/plan-recipes'].includes(path)) {
         if (!executionManager) throw new AppError(503, 'execution_unavailable', '跨项目执行连接器尚未配置。');
@@ -437,6 +468,8 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
       }
       if (path.startsWith('/api/mono/')) {
         const result = await monoRequest({ store, sources: contextSources, method, url, readBody: () => body(request) });
+        if (method === 'GET' && path === '/api/mono/workflow' && url.searchParams.has('methods'))
+          return json(response, 200, { ...result, methods: await workflowMethods(result, { reuseManager, evaluationManager }) });
         return json(response, method === 'POST' ? 201 : 200, result);
       }
       if (method === 'GET' && path === '/api/context-sources') return json(response, 200, { sources: await contextSources.list() });
@@ -444,27 +477,41 @@ function projectHandler({ store, distDir, inspectProject = inspectRepository,
         host: { id: 'codex', installed: false, version: null, mode: 'analysis-only', message: '分析宿主尚未配置。' }, roles: [],
       });
       if (method === 'POST' && path === '/api/work/records') {
-        const result = await store.work.record(await body(request), projectSetupManager);
+        const result = await store.work.record(await body(request), projectSetupManager, contextSources);
         return json(response, 200, result);
       }
       if (path === '/api/tasks') {
-        if (method === 'GET') return json(response, 200, { tasks: store.listTasks() });
+        if (method === 'GET') return json(response, 200, { tasks: await Promise.all(store.listTasks().map(withChecklist)), asOf: new Date().toISOString() });
         if (method === 'POST') {
           const payload = await body(request);
           return json(response, 201, { task: projectSetupManager ? await projectSetupManager.createTask(payload) : store.createTask(payload) });
         }
       }
-      const match = path.match(/^\/api\/tasks\/([^/]+)(?:\/(contexts|evidence|decisions|inspect|export|bundles|runs|engineering|revisions|operations|feedback)(?:\/([^/]+)(?:\/(resolve|cancel))?)?)?$/);
+      const match = path.match(/^\/api\/tasks\/([^/]+)(?:\/(basis|contexts|evidence|decisions|inspect|export|bundles|runs|engineering|revisions|operations|feedback)(?:\/([^/]+)(?:\/(resolve|cancel))?)?)?$/);
       if (match) {
         const [, id, action, recordId, command] = match;
-        if (!action && method === 'GET') return json(response, 200, { task: store.getTask(id) });
+        if (action === 'basis' && method === 'GET' && !recordId) {
+          const task = store.getTask(id);
+          const { basis } = summarizeWork(task);
+          const { changes } = await compareBasis(store, contextSources, task, basis);
+          return json(response, 200, { changes });
+        }
+        if (!action && method === 'GET') {
+          const task = await withChecklist(store.getTask(id));
+          const instance = store.reuse.instanceForTask(id);
+          const changes = url.searchParams.has('basis') ? (await compareBasis(store, contextSources, task, summarizeWork(task).basis)).changes : null;
+          return json(response, 200, { task, ...(changes && { changes }), ...(instance ? { reuse: {
+            instanceId: instance.id, templateId: instance.templateId, revision: instance.templateRevision,
+            bundleId: instance.bundleId, archived: Boolean(instance.archived),
+          } } : {}) });
+        }
         if (!action && method === 'DELETE') {
           const input = await body(request);
           const managers = [implementationManager, browserVerificationManager, acceptanceRepairManager, projectCheckManager];
           const activity = managers.flatMap(manager => manager?.activity(id) ?? []);
           return json(response, 200, store.deleteTask(id, input, activity, deletionAccess));
         }
-        if (!action && method === 'PATCH') return json(response, 200, { task: store.patchTask(id, await body(request)) });
+        if (!action && method === 'PATCH') return json(response, 200, { task: await withChecklist(store.patchTask(id, await body(request))) });
         if (action === 'bundles' && method === 'GET' && !command) {
           const present = bundle => contextAssemblyManager ? contextAssemblyManager.presentBundle(bundle) : bundle;
           return json(response, 200, recordId ? { bundle: await present(store.getBundle(id, recordId)) }

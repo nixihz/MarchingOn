@@ -16,6 +16,7 @@ export function TaskLink({ task, destinations }: { task: Task; destinations: Pro
   if (!task.taskPath || !task.taskCode) return null;
   const path = task.taskPath;
   const link = location.origin + path;
+  const visibility = task.visibility === 'private' ? '仅创建者可打开，复制链接不会授予访问权。' : '只有原本有权的成员可打开。';
   const movable = destinations.length > 0 && task.visibility === 'private' && task.status === 'draft' &&
     !task.workOnly && !task.projectBinding && task.events.every(event => ['task.created', 'task.updated', 'task.moved'].includes(event.type));
 
@@ -42,10 +43,10 @@ export function TaskLink({ task, destinations }: { task: Task; destinations: Pro
   }
 
   return <>
-    <button className="text-button task-code" aria-label={`复制 Issue 链接 ${task.taskCode}`} title="复制 Issue 链接" onClick={copy}>
+    <button className="text-button task-code" aria-label={`复制 Issue 链接 ${task.taskCode}`} title={visibility} onClick={copy}>
       <Link2 size={15} aria-hidden="true" />{task.taskCode}
     </button>
-    {copied && <span role="status">{copied}</span>}
+    {copied && <span role="status"><span>{copied}</span> <span>{visibility}</span></span>}
     {movable && <>
       <button className="text-button" onClick={() => { setError(''); dialog.current?.showModal(); }}>移动到项目</button>
       <dialog ref={dialog} className="task-dialog" aria-labelledby="move-title" onCancel={event => { if (busy) event.preventDefault(); }}>

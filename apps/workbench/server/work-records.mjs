@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as z from 'zod';
 import { AppError, badRequest } from './errors.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { basisPublication, compareBasis } from './mono-references.mjs';
 import { currentActor } from './task-access.mjs';
-import { recordFields } from './work-input.mjs';
+import { recordFields, recordIssue } from './work-input.mjs';
 import { summarizeWork } from '../contracts/work-records.ts';
 
 const schema = z.strictObject(recordFields);
@@ -13,27 +15,15 @@ function validate(input, project) {
   if (!parsed.success) throw badRequest('工作记录字段无效：' + parsed.error.issues[0].path.join('.'));
   const item = parsed.data;
   if (![project.name, project.id].includes(item.project)) throw badRequest('请核对工作台项目。');
-  if (item.taskId) {
-    if (!item.scopeVersion || item.title || item.goal || item.setupId || item.source)
-      throw badRequest('接续需提供 scopeVersion，不能在追加时改写任务字段。');
-  } else if (!item.title || !item.goal || item.scopeVersion || item.replaces) {
-    throw badRequest('首次记录需提供 title 和 goal。');
-  }
-  if (item.kind === 'decision' && (!item.topic || !item.reason)) throw badRequest('决定需要问题和确认依据。');
-  if (item.kind === 'artifact' && !item.reference) throw badRequest('成果需要提供位置和版本。');
-  if (item.kind === 'correction') {
-    if (!item.replaces || !item.reason || item.topic) throw badRequest('纠正需指定原记录和理由，沿用原问题。');
-  } else if (item.replaces || item.resolved) throw badRequest('请通过纠正更新原记录。');
-  if (item.attention && item.kind !== 'next_step') throw badRequest('待决定或待验收请记录为下一步。');
+  const issue = recordIssue(item);
+  if (issue) throw badRequest(issue.message);
   return item;
 }
 
 function checkBasis(store, basis) {
   if (!basis) return;
-  // 两个版本必须在同一次发布中共存，避免将历史流程与从未配套的新版手册拼接。
-  const publication = store.mono.read(Math.max(basis.manualVersion, basis.workflowVersion));
-  if (publication?.manualVersion !== basis.manualVersion || !publication.workflows.some(item =>
-    item.id === basis.workflowId && item.version === basis.workflowVersion))
+  // 两个版本必须在同一次发布中共存，避免拼接从未配套的依据。
+  if (!basisPublication(store, basis))
     throw conflict('手册和流程引用不匹配，请核对原版本。');
 }
 
@@ -46,9 +36,9 @@ export function createWorkRecords({ db, store, mutate }) {
   const find = db.prepare('SELECT * FROM work_receipts WHERE actor = ? AND request_id = ?');
   const save = db.prepare('INSERT INTO work_receipts VALUES (?, ?, ?, ?, ?)');
 
-  async function record(payload, setupManager) {
+  async function record(payload, setupManager, sources) {
     const input = validate(payload, store.project);
-    const { requestId, taskId, scopeVersion, title, goal, source, setupId, project: _project, ...fields } = input;
+    const { requestId, taskId, scopeVersion, title, goal, source, setupId, project: _project, basisReview, ...fields } = input;
     const actor = currentActor();
     if (!actor) throw new AppError(401, 'identity_required', '记录个人工作需要确认当前身份。');
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -61,6 +51,14 @@ export function createWorkRecords({ db, store, mutate }) {
     }
     const prior = replay();
     if (prior) return prior;
+    let review;
+    if (basisReview) {
+      const task = store.getTask(taskId);
+      if (task.visibility !== 'private' || task.scopeVersion !== scopeVersion || task.status === 'archived')
+        throw conflict('请重新接续可写的个人任务，核对当前范围。');
+      const { basis } = summarizeWork(task);
+      review = await compareBasis(store, sources, task, basis);
+    }
     function commit(draft, options) {
       return store.projectSetups.atomic(() => {
         // 配置核对期间可能已有客户端完成提交，须在写事务内再次查重。
@@ -80,13 +78,34 @@ export function createWorkRecords({ db, store, mutate }) {
           task = matches[0] ?? store.createTask(draft, options);
         }
         if (task.status === 'archived') throw conflict('任务已归档，请核对原任务。');
+        const { basis: previousBasis } = summarizeWork(task);
+        let basisChange;
+        let selectedBasis = fields.basis;
+        if (basisReview) {
+          const { changes, unchanged } = review;
+          if (!isDeepStrictEqual(previousBasis, changes.originalBasis) || changes.review?.token !== basisReview.token
+              || (changes.review.recordId && basisReview.choice === 'retain') || !changes.review.choices.includes(basisReview.choice) || !unchanged())
+            throw conflict('资料、评审或任务依据已变化，请重新接续并核对后确认。');
+          selectedBasis = basisReview.choice === 'adopt' ? changes.currentBasis : previousBasis;
+          basisChange = { choice: basisReview.choice, token: basisReview.token, from: previousBasis, to: selectedBasis, comparedWith: changes.currentBasis };
+        } else if (previousBasis && selectedBasis && !isDeepStrictEqual(previousBasis, selectedBasis)) {
+          throw conflict('请先接续原任务并确认采用新依据。普通进展不能切换手册或流程版本。');
+        }
+        if (fields.recheckOf) {
+          const { closed, next } = summarizeWork(task);
+          const prior = closed.find(item => item.id === fields.recheckOf && item.attention === 'acceptance');
+          if (!prior || prior.acceptanceResult === 'passed' || [...closed, ...next].some(item => item.recheckOf === prior.id))
+            throw conflict('请引用当前范围内尚未安排复验的未通过或未确认验收记录。');
+        }
         if (fields.replaces) {
           const target = summarizeWork(task).records.find(item => item.id === fields.replaces);
           if (!target) throw conflict('原记录已更新或不属于当前范围，请重新接续。');
+          if (fields.acceptanceResult && target.attention !== 'acceptance')
+            throw badRequest('只有待验收事项可以记录验收结论。');
           if (fields.resolved && !['blocker', 'next_step'].includes(target.kind))
             throw badRequest('只能关闭阻塞或下一步。');
         }
-        const entry = { ...fields, id: randomUUID(), createdAt: new Date().toISOString(), scopeVersion: task.scopeVersion };
+        const entry = { ...fields, ...(selectedBasis && { basis: selectedBasis }), ...(basisChange && { basisChange }), id: randomUUID(), createdAt: new Date().toISOString(), scopeVersion: task.scopeVersion };
         const updated = mutate(task.id, { version: task.version }, current => {
           current.records ??= [];
           current.records.push(entry);

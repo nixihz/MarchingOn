@@ -6,6 +6,8 @@ import { currentActor } from './task-access.mjs';
 import { initializeWorkspaceMono, workspaceMaterials } from './workspace-materials.mjs';
 import { createKnowledgeManager } from './knowledge-manager.mjs';
 import { createReuseManager } from './reuse-manager.mjs';
+import { createEvaluationManager } from './evaluation-manager.mjs';
+import { currentEvaluationProfile, workflowMethods } from './evaluation-catalog.mjs';
 import { createContextAssemblyManager } from './context-assembly-manager.mjs';
 import { createContextRetrieval } from './project-context.mjs';
 import { createProjectSetupManager } from './project-setup-manager.mjs';
@@ -108,7 +110,8 @@ export function workspaceSession(root, { issuer, subject, groupIds, groupError, 
       teamName: teams.teamName(row.id), canCreateProject: false };
     const access = row.store.access.enabled ? row.store.access.summary(groupIds) : undefined;
     const canCreateProject = !root.access.enabled || Boolean(access?.permissions.includes('member.manage') && access.permissions.includes('role.manage'));
-    return { ...row.store.project, access, canCreateProject, ...(canAttach(row) ? { canAttach: true } : {}) };
+    return { ...row.store.project, access, canCreateProject,
+      ...(!access && { grantedOperations: ['project.read', 'task.create', 'mono.edit', 'workflow.manage'] }), ...(canAttach(row) ? { canAttach: true } : {}) };
   }
   function catalog(selectors = []) {
     const visible = selectors.length ? [select(selectors)] : rows.filter(readable);
@@ -156,16 +159,32 @@ export function workspaceSession(root, { issuer, subject, groupIds, groupError, 
   return { multiple, select, check, moveDraft, resolveTaskLink, catalog, requireOwner, save, linkedImports, teamCatalog };
 }
 
+function createMethodCatalog(store) {
+  const host = { installed: false, version: null, executionEnabled: false, message: '此项目未登记评测宿主，仅可登记人工方法。' };
+  const adapter = { capabilities: async () => ({ host }) };
+  const methods = new Set(workflowMethods().map(item => item.id));
+  const profileReader = async id => {
+    if (!methods.has(id)) throw new AppError(409, 'evaluation_unavailable', host.message);
+    return currentEvaluationProfile(id, adapter);
+  };
+  const manager = createEvaluationManager({ store, adapter, profileReader });
+  return { ...manager, async catalog() {
+    const catalog = await manager.catalog();
+    return { ...catalog, capabilities: catalog.capabilities.filter(item => methods.has(item.id)) };
+  } };
+}
+
 // 新项目从空的工程登记开始。只装配当前库的服务，绝不透传原项目的代码目录、连接器或运行权限。
 export function managedWorkspace(row, session) {
   const { store } = row;
   const { projectImports, contextSources } = workspaceMaterials(store, () => session.linkedImports(row));
   const knowledgeManager = createKnowledgeManager({ store, contextSources });
+  const evaluationManager = createMethodCatalog(store);
   const reuseManager = createReuseManager({ store, contextSources, knowledgeManager, evaluationManager: null });
   const projectSetupManager = createProjectSetupManager({ store, methods: [], registry: {
     list: () => [], describe: () => { throw new AppError(404, 'registered_project_not_found', '本项目没有该工程配置。'); },
   } });
   const retrieval = createContextRetrieval({ targets: [], projectImports });
   const contextAssemblyManager = createContextAssemblyManager({ store, retrieval, contextSources, projectSetupManager, reuseManager });
-  return { store, projectImports, contextSources, knowledgeManager, reuseManager, projectSetupManager, contextAssemblyManager };
+  return { store, projectImports, contextSources, knowledgeManager, evaluationManager, reuseManager, projectSetupManager, contextAssemblyManager };
 }

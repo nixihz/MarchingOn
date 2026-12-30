@@ -3,7 +3,7 @@ import { Search } from 'lucide-react';
 import type { Task } from '../types';
 import { Status } from './shared';
 
-const filters = [['all', '全部'], ['active', '进行中'], ['pending', '待处理'], ['archived', '已归档']] as const;
+const filters = [['all', '全部'], ['active', '进行中'], ['pending', '待处理'], ['completed', '已完成'], ['archived', '已归档']] as const;
 export type TaskFilter = typeof filters[number][0];
 
 export function TaskList({ tasks, selectedId, search, filter, onSearch, onFilter, onSelect, loading }: {
@@ -23,7 +23,7 @@ export function TaskList({ tasks, selectedId, search, filter, onSearch, onFilter
       const matches = exactNumber ? query.slice(1) === number
         : !query || query === number || query === task.taskCode?.toLowerCase() || [task.title, task.goal, task.owner].some(value => value.toLocaleLowerCase().includes(query));
       if (!matches) return false;
-      if (archivedOnly) return task.status === 'archived';
+      if (filter === 'completed' || archivedOnly) return task.status === filter;
       if (filter === 'active') return work.rank === 3 && (task.status === 'active' || Boolean(work.latest));
       if (filter === 'pending') return work.rank < 3;
       return true;
@@ -52,11 +52,11 @@ export function TaskList({ tasks, selectedId, search, filter, onSearch, onFilter
             <Status status={work.rank === 3 && work.latest ? 'active' : task.status} />
             {work.rank < 3 && <span className="status status-blocked">{work.group}</span>}
           </span>
-          {work.conflicts.length > 0 ? <span className="work-preview">需核对「{work.conflicts[0]}」</span>
+          {work.unresolved.length > 0 ? <span className="work-preview">{work.unresolved[0].reason} · {work.unresolved[0].text}</span>
             : work.latest && <span className="work-preview">{work.latest.text}</span>}
         </button>
       )) : <p className="list-message">{emptyMessage}</p>}
     </div>
-    {!archivedOnly && <p className="list-footnote">优先显示待决定、待验收或已阻塞的 Issue。</p>}
+    {filter === 'all' && <p className="list-footnote">优先显示待决定、待验收或已阻塞的 Issue。</p>}
   </section>;
 }

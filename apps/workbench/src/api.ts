@@ -384,6 +384,16 @@ export const api = {
   async getKnowledge(signal?: AbortSignal): Promise<{ sources: KnowledgeSource[] }> {
     return request('/api/knowledge', { signal });
   },
+  async getKnowledgeContent(id: string, signal: AbortSignal): Promise<{ source: KnowledgeSource; content: string }> {
+    return request(`/api/knowledge/${encodeURIComponent(id)}?content=1`, { signal });
+  },
+  async saveKnowledgeDocument(input: { title: string; content: string; requestId: string }, base?: { id: string; version: number }): Promise<{ observation: { sourceId: string } }> {
+    const path = base ? `/api/knowledge/${encodeURIComponent(base.id)}/revise` : '/api/knowledge';
+    return request(path, { method: 'POST', body: body(base ? { ...input, version: base.version } : input) });
+  },
+  async deleteKnowledgeDocument(id: string, input: { version: number; requestId: string; reason: string }): Promise<void> {
+    await request(`/api/knowledge/${encodeURIComponent(id)}/delete`, { method: 'POST', body: body(input) });
+  },
   async captureKnowledge(id: string, input: { version: number; requestId: string }): Promise<{ source: KnowledgeSource }> {
     return request(`/api/knowledge/${encodeURIComponent(id)}/capture`, { method: 'POST', body: body(input) });
   },
@@ -410,6 +420,12 @@ export const api = {
   async getCapabilityVersion(id: string, signal?: AbortSignal): Promise<{ capabilityVersion: CapabilityVersion; evaluations: CapabilityEvaluation[] }> {
     return request(`/api/capability-versions/${encodeURIComponent(id)}`, { signal });
   },
+  async editCapabilityVersion(id: string, input: { version: number; maintainer: string; notes: string }): Promise<{ capabilityVersion: CapabilityVersion }> {
+    return request(`/api/capability-versions/${encodeURIComponent(id)}/edit`, { method: 'POST', body: body(input) });
+  },
+  async deleteCapabilityVersion(id: string, input: { version: number }): Promise<void> {
+    await request(`/api/capability-versions/${encodeURIComponent(id)}/delete`, { method: 'POST', body: body(input) });
+  },
   async startEvaluation(id: string, input: { requestId: string }): Promise<{ evaluation: CapabilityEvaluation }> {
     return request(`/api/capability-versions/${encodeURIComponent(id)}/evaluations`, { method: 'POST', body: body(input) });
   },
@@ -431,20 +447,31 @@ export const api = {
   async getTemplates(signal?: AbortSignal): Promise<{ templates: ProjectTemplate[]; seed: TemplateDraftInput }> {
     return request('/api/templates', { signal });
   },
-  async createTemplate(input: TemplateDraftInput & { requestId: string }): Promise<{ template: ProjectTemplate }> {
-    return request('/api/templates', { method: 'POST', body: body(input) });
+  async getTemplateUsage(id: string, signal: AbortSignal): Promise<{ instances: Pick<TemplateInstance, 'id' | 'taskId' | 'archived'>[] }> {
+    return request(`/api/templates/${encodeURIComponent(id)}`, { signal });
+  },
+  async createTemplate(input: TemplateDraftInput & { requestId: string }, base?: { id: string; version: number }): Promise<{ template: ProjectTemplate }> {
+    const path = base ? `/api/templates/${encodeURIComponent(base.id)}/revise` : '/api/templates';
+    return request(path, { method: 'POST', body: body(base ? { ...input, version: base.version } : input) });
   },
   async transitionTemplate(id: string, input: { requestId: string; version: number; action: 'ready' | 'retire'; reason: string }): Promise<{ template: ProjectTemplate }> {
     return request(`/api/templates/${encodeURIComponent(id)}/transition`, { method: 'POST', body: body(input) });
   },
+  async deleteTemplateDraft(id: string, input: { requestId: string; version: number; reason: string }): Promise<void> {
+    await request(`/api/templates/${encodeURIComponent(id)}/transition`, { method: 'POST', body: body({ ...input, action: 'delete' }) });
+  },
   async instantiateTemplate(id: string, input: { requestId: string; version: number; builderName: string; builderRole: string; title: string; goal: string; acceptance: string }): Promise<{ instance: TemplateInstance; task: Task; bundle: Bundle; reused: boolean }> {
     return request(`/api/templates/${encodeURIComponent(id)}/instantiate`, { method: 'POST', body: body(input) });
   },
-  async getOnboarding(signal?: AbortSignal): Promise<{ instances: BuilderOnboarding[] }> {
-    return request('/api/onboarding', { signal });
+  async getOnboarding(signal?: AbortSignal, includeArchived = false): Promise<{ instances: BuilderOnboarding[] }> {
+    return request(`/api/onboarding${includeArchived ? '?archived=1' : ''}`, { signal });
   },
   async getOnboardingDetail(id: string, signal?: AbortSignal): Promise<BuilderOnboarding> {
     return request(`/api/onboarding/${encodeURIComponent(id)}`, { signal });
+  },
+  async updateOnboarding(id: string, input: { version: number; requestId: string; reason: string } &
+    ({ action: 'edit'; builderName: string; builderRole: string } | { action: 'archive' | 'restore' })): Promise<{ instance: TemplateInstance }> {
+    return request(`/api/onboarding/${encodeURIComponent(id)}`, { method: 'POST', body: body(input) });
   },
   projectAccess(projectId: string, before?: number, signal?: AbortSignal) {
     return contractRequest('/api/project-access' + (before ? '?before=' + before : ''), { signal, cache: 'no-store' }, value => {

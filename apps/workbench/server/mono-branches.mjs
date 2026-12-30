@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import * as z from 'zod';
 import { AppError, badRequest } from './errors.mjs';
+import { inspectReferences } from './mono-references.mjs';
 import { currentActor, requirePermission } from './task-access.mjs';
 
 const version = z.int().positive();
@@ -160,11 +161,12 @@ export function createBranchHandler({ item, validateReferences, resolveEntry }) 
         if (kind === 'entry') affected.add(id);
         else for (const step of value?.steps ?? []) for (const ref of step.entries) affected.add(ref);
       }
-      for (const value of merged.entries) {
-        if (!affected.has(value.id) || !value.sourceId) continue;
-        const checked = await resolveEntry(store, sources, value);
-        if (!isDeepStrictEqual(value, checked)) throw conflict('资料来源已变化，请重新核对并保存分支文档。');
-      }
+      const reader = inspectReferences(store, sources);
+      await Promise.all(merged.entries.filter(value => affected.has(value.id) && value.sourceId).map(async value => {
+        const checked = await reader.entry(value, current.manualVersion);
+        if (checked.status !== 'available') throw conflict('资料来源已变化或需复核，请重新核对并保存分支文档。');
+      }));
+      if (!reader.unchanged()) throw conflict('资料评审在合并核对期间已变化，请重新核对。');
       for (const right of permissions) requirePermission(right);
       Object.assign(next, { status: 'merged', mergedRevision: revision, evidence: input.evidence, resolutions: input.resolutions });
       const manualVersion = selected.some(item => item.kind === 'entry') ? revision : current.manualVersion;

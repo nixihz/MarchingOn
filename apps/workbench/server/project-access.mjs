@@ -52,7 +52,7 @@ export function mcpGroupResolver(path) {
 export function checkProjectRoute(method, path, check) {
   check('project.read');
   if (method === 'GET' || method === 'HEAD' || path === '/api/project-access' || path.startsWith('/api/mono/')) return;
-  if (/^\/api\/(?:tasks(?:\/|$)|work\/records$|templates\/[^/]+\/instantiate$|signals(?:\/|$))/.test(path)) {
+  if (/^\/api\/(?:tasks(?:\/|$)|knowledge\/[\w-]+\/report$|work\/records$|templates\/[^/]+\/instantiate$|onboarding\/[\w-]+$|signals(?:\/|$))/.test(path)) {
     check('task.create');
   } else if (/^\/api\/(?:knowledge|project-imports)(?:\/|$)/.test(path)) {
     check('mono.edit');

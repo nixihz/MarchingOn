@@ -177,7 +177,7 @@ Project: `{id,name,rootPath}`。现有 `task.projectId` 继续标识启动时登
 Task:
 `{id,projectId,title,goal,acceptance,owner,source,status,version,scopeVersion,createdAt,updatedAt,contexts,evidence,decisions,events,inspection,projectBinding?}`
 
-- `status`：`draft | active | blocked | archived`；没有“有效交付完成”的人工快捷开关。
+- `status` 可取 `draft | active | blocked | completed | archived`。标为「已完成」后仍可补充记录或改回「进行中」，不改变验收结果。「已归档」限制后续写入，恢复时可直接选择「已完成」。
 - `version`：每次成功修改递增；写入需提供预期版本，冲突返回 409。
 - `scopeVersion`：修改目标、验收或上下文后递增。证据和决定绑定创建时的范围版本；历史记录不删除，返回 `stale`。
 - Context：`{id,title,source,notes,createdAt}`，来源引用由人记录，不自动抓取或执行。
@@ -694,23 +694,27 @@ Investigation为 `{id,incidentId,taskId,scopeVersion,requestId,createdAt,kind,re
 
 ## 知识维护、能力评测与项目复用 API
 
-对应阶段六契约。维护者、评审人、Builder 姓名和岗位均为本机登记声明，不表示已认证身份、组织责任承诺或权限授予。
+完整 MCP 复用以下接口。工具与权限见[复用中心 MCP](reuse-mcp.md)。维护者、评审人、Builder 姓名和岗位均为登记声明，项目权限由服务端按当前身份校验。
 
 ### 知识维护
 
 | 接口 | 输入与返回 |
 | --- | --- |
-| `GET /api/knowledge` | `{sources}`，包含实际文件元数据、当前修订、观测、维护建议、复核记录和派生状态 |
+| `GET /api/knowledge` | `{sources}`，包含来源元数据、当前修订、观测、维护建议、复核记录和派生状态 |
+| `GET /api/knowledge/:sourceId` | `{source,impact}`，传 `?content=1` 时可附带当前项目来源的正文 `content` |
+| `POST /api/knowledge` | `{title,content,requestId}` → `201 {observation,reused}` |
+| `POST /api/knowledge/:sourceId/revise` | `{title,content,version,requestId}` → `201 {observation,reused}` |
+| `POST /api/knowledge/:sourceId/delete` | `{version,requestId,reason}` → `{removed,reused}`，仅限无评审、建议和引用的自建文档 |
 | `POST /api/knowledge/:sourceId/capture` | `{version,requestId}` → `201 {source,observation,reused}` |
 | `POST /api/knowledge/:sourceId/proposals` | `{version,requestId,observationId,kind,summary,evidence?}` → `201 {source,proposal,reused}` |
 | `POST /api/knowledge/:sourceId/reviews` | `{version,requestId,observationId,decision,reason,maintainer?,reviewer,expiresAt?}` → `201 {source,review,reused}` |
 | `GET /api/knowledge/:sourceId/impact` | 来源版本与实际引用该来源的上下文包、任务等使用关系 |
 
-来源仍限于服务端固定目录，新增 `project-stage6`。内容哈希、可读取状态与人工复核分别记录；正文不是指令，也不通过维护接口改写文件。`decision=approved|needs-update|withdrawn`。批准必须提供维护者声明和未来的复核期限，绑定精确观测版本；文件改变后不能继承旧批准。
+来源包括服务端登记的文件、已接入的只读资料和项目自建文档。自建文档单篇上限 64 KiB，保存后自动采集，下一次写入使用 `observation.sourceVersion`。维护接口不接受任意路径，也不改写外部文件。`decision=approved|needs-update|withdrawn`。批准必须提供维护者声明和未来的复核期限，绑定精确观测版本。
 
-来源状态 `unreviewed|current|changed|unavailable|expired|needs-update|withdrawn` 按当前文件和记录计算。复核到期、来源变化或撤回会阻止要求该版本有效的新模板实例；已有快照和历史任务仍保留。知识请求 `version` 是来源治理修订，与 Task.version 不同；同一请求标识可读回原写入，异内容复用返回冲突。
+来源状态 `unreviewed|current|changed|unavailable|expired|needs-update|withdrawn|conflict` 按当前来源和记录计算。复核到期、来源变化、撤回或出现尚未复核的冲突时，不能再用该评审创建模板实例。已有快照和历史任务仍保留。知识请求 `version` 是来源治理修订，与 Task.version 不同。
 
-维护建议 `kind=missing|conflict|changed|experience` 始终保留为 open 线索；同来源被批准不会自动关闭建议，也不证明原文档缺口已补全。本阶段保存建议与独立的精确版本复核，文档修正仍按来源仓库的维护流程进行。
+维护建议 `kind=missing|conflict|changed|experience` 保留为线索。重新评审后按新结论判断可用性，原建议仍可查。
 
 ### 能力与评测
 
@@ -719,6 +723,8 @@ Investigation为 `{id,incidentId,taskId,scopeVersion,requestId,createdAt,kind,re
 | `GET /api/capability-versions` | `{capabilities,versions,host}` |
 | `POST /api/capability-versions` | `{capabilityId,maintainer,notes?}` → `201 {capabilityVersion,reused}` |
 | `GET /api/capability-versions/:id` | `{capabilityVersion,evaluations}` |
+| `POST /api/capability-versions/:id/edit` | `{version,maintainer,notes}` → `{capabilityVersion}`，仅更正维护声明 |
+| `POST /api/capability-versions/:id/delete` | `{version}` → `{removed}`，仅限未评测、未绑定模板的候选 |
 | `POST /api/capability-versions/:id/evaluations` | `{requestId}` → `202 {evaluation,reused}` |
 | `GET /api/evaluations/:id` | `{evaluation}`，实际输入、案例结果与评分依据 |
 | `POST /api/evaluations/:id/grade` | `{version,grades}` → `{evaluation}` |
@@ -738,18 +744,24 @@ Investigation为 `{id,incidentId,taskId,scopeVersion,requestId,createdAt,kind,re
 | 接口 | 输入与返回 |
 | --- | --- |
 | `GET /api/templates` | `{templates,seed}`，模板可用性和当前阻碍 |
-| `POST /api/templates` | `{requestId,key,name,description,intendedRole,sourceIds,capabilityVersionIds,taskDefaults:{title,goal,acceptance}}` → `201 {template,reused}` |
-| `POST /api/templates/:id/transition` | `{requestId,version,action:"ready"|"retire",reason}` → `{template,reused}` |
+| `GET /api/templates?goal=…` | `{relatedTemplates}`，按目标匹配最多三个可用版本，每个标识最多返回一个版本 |
+| `GET /api/templates/:id` | `{template,instances}`，仅返回本人可见的实例 |
+| `POST /api/templates` | `{requestId,key,name,description?,intendedRole,mode?,sourceIds,capabilityVersionIds,taskDefaults:{title,goal,acceptance}}` → `201 {template,reused}` |
+| `POST /api/templates/:id/revise` | 提交当前 `version` 和同一 `key` 的完整草稿字段 → `201 {template,reused}` |
+| `POST /api/templates/:id/transition` | `{requestId,version,action:"ready"|"retire"|"delete",reason}` → `{template,reused}`，删除未使用草稿返回 `{removed,reused}` |
 | `POST /api/templates/:id/instantiate` | `{requestId,version,builderName,builderRole,title,goal,acceptance}` → `201 {instance,task,bundle,reused}` |
-| `GET /api/onboarding` | `{instances}`，实例及其实际进度 |
-| `GET /api/onboarding/:id` | `{instance,task,progress,blockers,limitations}` |
+| `GET /api/onboarding` | `{instances}`，默认隐藏归档项，传 `?archived=1` 同时列出归档记录 |
+| `GET /api/onboarding/:id` | `{instance,task,progress,blockers,limitations,work}` |
+| `POST /api/onboarding/:id` | `{requestId,version,action:"edit"|"archive"|"restore",reason}` → `{instance,reused}`，`edit` 还需提交 `builderName` 和 `builderRole` |
 | `GET /api/governance/export` | `{schemaVersion:8,exportedAt,project,knowledge,evaluation,reuse,projectSetups,projectChecks}`，项目治理记录下载 |
 
-模板先保存草稿；转为 ready 时绑定精确知识复核与能力版本。实例化前重新核对，任务、冻结上下文包和实例关联在同一事务提交；失败不留下孤立任务。相同请求和输入返回原实例，不重复创建；状态更新、重新评测或资料变化不能悄悄替换实例原绑定。
+模板先保存草稿，转为 `ready` 时绑定具体知识评审。`mode=materials` 要求 `capabilityVersionIds` 为空数组。默认的 `mode=execution` 还需固定已启用的分析和独立检查能力。实例化前重新核对，任务、冻结上下文包和实例关联在同一事务提交。相同请求和输入返回原实例，不重复创建。
 
-上手进度引用实际任务范围、上下文、分析、独立检查及现有工程、交付、反馈记录。API 不接受完成勾选，缺失证据保持待完成；本机交付演练不能证明生产上线或业务采用。有效 Builder、非研发独立采用、维护者接手与组织权限回收仍需真实业务证据。
+纯资料实例的上手进度引用任务范围、上下文和带引用的有效成果记录。执行实例按实际分析、独立检查、工程、交付和反馈记录判断进度。API 不接受手动勾选完成。归档和恢复上手记录均保留原 Issue、上下文及证据。
 
-项目治理导出不含密钥、宿主原始配置、内部推理、owner PID 或请求指纹；包括可复核的能力版本、固定案例、实际输出与评分。来源正文仅在原任务上下文包中按原语义保存。导出不是数据库恢复文件。
+对模板创建的 Issue，`GET /api/tasks/:id` 附带 `reuse`，包含 `instanceId`、`templateId`、`revision`、`bundleId` 和 `archived`，便于接续时回查原版本。
+
+项目治理导出包含可复核的能力版本、固定案例、实际输出与评分，不含自建文档正文、密钥、宿主原始配置、内部推理、owner PID 或请求指纹。任务导出保留原上下文包中的资料快照。数据库恢复需要完整备份。
 
 新增冲突包括 `knowledge_version_conflict`、来源变更/过期/撤回、评测容量占用、能力未通过/已停用/版本漂移、`template_version_conflict`、`template_not_ready`、`template_bundle_mismatch` 和 `request_id_conflict`。客户端保留原输入与请求标识；可幂等接口以原键重试回读，其他写入先 GET 当前对象核对。不得在响应未知时自动换键建立新实例。
 

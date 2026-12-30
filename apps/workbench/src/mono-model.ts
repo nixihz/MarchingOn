@@ -15,15 +15,21 @@ export type Step = {
 };
 export type Flow = {
   id: string; title: string; appliesTo: string; keywords: string[]; inputs: string[];
-  instructions?: string; outputFormat?: string; notes?: string;
+  instructions?: string; outputFormat?: string; notes?: string; templateId?: string;
   steps: Step[]; completion: string; version: number;
 };
+export type WorkflowMethods = {
+  capabilities: Array<{ stepId: string; requirement: string; status: 'ambiguous' | 'unregistered' | 'unavailable' | 'available' | 'unverified' }>;
+  template?: { id: string; name?: string; revision?: number; usable: boolean; blockers: Array<{ message: string }>;
+    taskDefaults?: { goal: string; acceptance: string } };
+};
 export type Publication = {
+  setup?: { pending: string[]; missingAnalysis: boolean; analysisDraft?: Omit<Flow, 'version'> };
   revision: number; manualVersion: number; entries: Entry[]; workflows: Flow[];
   history: { revision: number; label: string | null; publishedAt: string | null }[];
 };
 export type DocumentResult = { status: 'available'; content: string } |
-  { status: 'missing' | 'denied' | 'conflict' | 'unavailable' };
+  { status: 'unmaintained' | 'missing' | 'denied' | 'conflict' | 'unavailable' };
 export type Selection = { kind: 'entry'; value: Entry } | { kind: 'workflow'; value: Flow };
 
 export function query<T>(project: Project, operation: string, params: Record<string, string>) {
@@ -53,6 +59,7 @@ export function getLibrary(project: Project, revision?: number) {
 }
 
 export const messages = {
+  unmaintained: '当前只有初始化提示，需补充仓库职责和业务规则。',
   missing: '原文已丢失，请核对登记路径。',
   denied: '来源已撤回或无权访问，请联系维护者。',
   conflict: '来源已变化或需复核，请核对原文再更新引用。',

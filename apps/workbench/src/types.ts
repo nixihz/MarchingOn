@@ -1,4 +1,5 @@
-export type TaskStatus = 'draft' | 'active' | 'blocked' | 'archived';
+export type { TaskStatus } from '../contracts/work-records';
+import type { TaskStatus } from '../contracts/work-records';
 export type EvidenceResult = 'pass' | 'fail' | 'unverified';
 
 export interface Project {
@@ -136,8 +137,9 @@ export interface KnowledgeReview {
 }
 
 export interface KnowledgeSource extends ContextSource {
+  editable?: boolean;
   version: number;
-  status: 'unreviewed' | 'current' | 'changed' | 'unavailable' | 'expired' | 'needs-update' | 'withdrawn';
+  status: 'unreviewed' | 'current' | 'changed' | 'unavailable' | 'expired' | 'needs-update' | 'withdrawn' | 'conflict';
   reasons: string[];
   maintainer: string | null;
   currentObservation: KnowledgeObservation | null;
@@ -149,6 +151,11 @@ export interface KnowledgeSource extends ContextSource {
 
 export interface KnowledgeImpact {
   sourceId: string;
+  templates?: Array<{ id: string; name: string; state: ProjectTemplate['state']; revision: number }>;
+  instances?: Array<{ id: string; taskId: string; templateId: string }>;
+  workflowSteps?: import('../contracts/work-records').WorkflowReference[];
+  work?: Array<{ taskId: string; taskCode?: string; taskTitle: string; scopeVersion: number; basis: import('../contracts/work-records').WorkBasis;
+    steps: import('../contracts/work-records').WorkflowReference[] }>;
   references: Array<{
     taskId: string; bundleId: string; bundleCreatedAt: string; savedSha256: string;
     currentSha256: string | null; scopeStale: boolean; sourceStale: boolean; sourceStatus: string;
@@ -184,6 +191,7 @@ export interface CapabilityVersion {
   name: string;
   role: AgentRole | null;
   maintainer: string;
+  notes: string;
   profile: CapabilityProfile;
   suite: { id: string; title: string; version: string; digest: string; cases: CapabilityCase[] } | null;
   suiteDigest: string | null;
@@ -236,6 +244,7 @@ export interface CapabilityEvaluation {
 }
 
 export interface TemplateDraftInput {
+  mode?: 'materials' | 'execution';
   key: string;
   name: string;
   description: string;
@@ -262,6 +271,8 @@ export interface ProjectTemplate extends TemplateDraftInput {
 
 export interface TemplateInstance {
   id: string;
+  version: number;
+  archived: boolean;
   templateId: string;
   templateRevision: number;
   templateDigest: string;
@@ -343,6 +354,7 @@ export interface Task {
   taskPath?: string;
   visibility?: 'private';
   workOnly?: true;
+  checklistPending?: string[];
   records?: import('../contracts/work-records').WorkRecord[];
   id: string;
   projectId: string;

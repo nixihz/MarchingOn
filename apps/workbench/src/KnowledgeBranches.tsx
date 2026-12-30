@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { request } from './api';
-import { branchPath, changeBranch, errorMessage, type Branch, type BranchDetail, type Project } from './mono-model';
+import { branchPath, changeBranch, errorMessage, getDocument, messages, type Branch, type BranchDetail, type Project } from './mono-model';
 
 export function BranchPicker({ project, branch, disabled, select, create }: {
   project: Project; branch?: Branch; disabled: boolean; select: (id: string) => void; create?: () => void;
@@ -25,7 +25,15 @@ export function BranchPicker({ project, branch, disabled, select, create }: {
   </>;
 }
 
-function Comparison({ change, branch, editable }: {change: BranchDetail['changes'][number]; branch: Branch; editable: boolean}) {
+function Comparison({ project, change, branch, editable }: {project: Project; change: BranchDetail['changes'][number]; branch: Branch; editable: boolean}) {
+  const [preview, setPreview] = useState('');
+  async function readPreview() {
+    setPreview('正在核对将发布的正文…');
+    try {
+      const result = await getDocument(project, change.id, branch.version, branch.id);
+      setPreview(result.status === 'available' ? result.content : messages[result.status]);
+    } catch (reason) { setPreview(errorMessage(reason)); }
+  }
   const title = change.branch ?? change.base;
   const resolution = branch.resolutions?.find(r => r.kind === change.kind && r.id === change.id);
   return <fieldset>
@@ -37,6 +45,9 @@ function Comparison({ change, branch, editable }: {change: BranchDetail['changes
         <pre>{formatItem(change[side])}</pre>
       </div>)}
     </details>
+    {change.branch && 'sourceId' in change.branch && branch.status === 'open' && <details onToggle={event => {
+      if (event.currentTarget.open) void readPreview();
+    }}><summary>核对分支引用的原文</summary><pre>{preview}</pre></details>}
     {resolution && <p>合并时{resolution.choice === 'main' ? '保留主干' : '采用分支'}</p>}
     {editable && change.conflict && <label>解决冲突 · {change.id}<select required name={change.kind + ':' + change.id} defaultValue="">
       <option value="" disabled>请选择保留的版本</option><option value="main">保留主干</option><option value="branch">采用分支</option>
@@ -47,7 +58,7 @@ function Comparison({ change, branch, editable }: {change: BranchDetail['changes
 function formatItem(item: BranchDetail['changes'][number]['main']) {
   if (!item) return '无此条目';
   if ('summary' in item) return [item.summary, item.scope, 'content' in item ? item.content : `${item.path} · ${item.sha256}`].join('\n\n');
-  return [item.title, item.appliesTo, `匹配关键词：${item.keywords.join('、')}`, `输入：${item.inputs.join('、')}`, item.instructions,
+  return [item.title, item.appliesTo, `匹配关键词：${item.keywords.join('、')}`, `输入：${item.inputs.join('、')}`, item.templateId && `项目模板版本：${item.templateId}`, item.instructions,
     ...item.steps.map(step => [step.id + ' · ' + step.instruction, `引用：${step.entries.join('、')}`, `依赖：${step.dependsOn.join('、')}`,
       `能力：${step.capabilities.join('、')}`, `人工决定：${step.decisions.join('、')}`, ...step.branches.map(b => b.when + ' → ' + b.next),
       `产出：${step.outputs.join('、')}`].join('\n')),
@@ -69,7 +80,7 @@ export function BranchPanel({ project, mainRevision, detail, close, done, dirty 
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(name) ?? '').trim();
     const discard = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'discard';
-    if (branch && !confirm(discard ? `放弃分支「${branch.name}」？主干不会改变。` : `确认代码已合并，将「${branch.name}」合入主干 v${mainRevision}？`)) return;
+    if (branch && !confirm(discard ? `放弃分支「${branch.name}」？主干不会改变。` : `确认代码已合并，且已核对可向项目成员公开的内容，将「${branch.name}」合入主干 v${mainRevision}？`)) return;
     setBusy(true);
     setError('');
     try {
@@ -107,7 +118,7 @@ export function BranchPanel({ project, mainRevision, detail, close, done, dirty 
       {branch.links.map((link, i) => <p key={i}>{link.repository} · {link.branch}</p>)}
       {branch.status !== 'open' && <p>{branch.status === 'merged' ? `已合入主干 v${branch.mergedRevision} · ${branch.evidence}` : '已放弃'}</p>}
       {detail.changes.length === 0 && <p>分支暂无变更</p>}
-      {detail.changes.map(change => <Comparison key={change.kind + ':' + change.id} change={change} branch={branch} editable={canMerge} />)}
+      {detail.changes.map(change => <Comparison key={change.kind + ':' + change.id} project={project} change={change} branch={branch} editable={canMerge} />)}
       {canMerge && <>
         <label>代码合并依据<input name="evidence" maxLength={2000} required placeholder="合并请求链接或提交记录" /></label>
         <button className="button primary" disabled={busy}>合入主干</button>

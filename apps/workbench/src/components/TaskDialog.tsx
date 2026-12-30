@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import type { EvidenceResult, PatchTaskInput, ProjectSetup, Task, TaskStatus } from '../types';
 import type { DetailAction } from '../task-navigation';
 import { statusLabels } from './shared';
+import { summarizeWork, taskStatuses } from '../../contracts/work-records';
 
 export type DialogState = { type: 'create'; projectId: string; projectName: string; setupId?: string } | (DetailAction & { task: Task });
 
@@ -19,6 +20,8 @@ export function TaskDialog({ state, onClose, onSaved, onRefresh, onDeleted }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const [baseTask, setBaseTask] = useState<Task | null>('task' in state ? state.task : null);
+  const [completing, setCompleting] = useState(baseTask?.status === 'completed');
+  const unresolved = baseTask && completing ? summarizeWork({ ...baseTask, status: 'completed' }).unresolved : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -157,7 +160,11 @@ export function TaskDialog({ state, onClose, onSaved, onRefresh, onDeleted }: {
             </> : state.setupId ? <><strong>所选运行配置不可用</strong><p>请返回「项目接入」核对状态。此 Issue 不会自动改为无配置草稿。</p><button className="text-button" type="button" onClick={() => setSetupReload(value => value + 1)}>重新读取运行配置</button></>
               : <p>暂无已启用的运行配置。本次先保存 Issue 草稿，可在 Issue 中选择只读资料。</p>}
         </div> : null}
-        {state.type === 'create' || state.type === 'edit' ? <TaskFields task={state.type === 'edit' ? state.task : undefined} /> : null}
+        {state.type === 'create' || state.type === 'edit' ? <TaskFields task={state.type === 'edit' ? state.task : undefined} onStatus={setCompleting} /> : null}
+        {state.type === 'edit' && unresolved.length > 0 && <div role="alert" className="run-warning">
+          <strong>仍有未结事项。保存为已完成不会关闭待办或确认验收。</strong>
+          <ul>{unresolved.map((item, i) => <li key={item.id ?? i}>{item.reason} · {item.text}</li>)}</ul>
+        </div>}
         {state.type === 'context' ? <>
           <p className="form-description">记录资料引用和已知信息。补充或移除上下文后，旧范围的证据与决定会标为过期。</p>
           <Field label="资料标题" name="title" required placeholder="例如：列表筛选规则" maxLength={200} />
@@ -198,16 +205,18 @@ export function TaskDialog({ state, onClose, onSaved, onRefresh, onDeleted }: {
   </dialog>;
 }
 
-function TaskFields({ task }: { task?: Task }) {
+function TaskFields({ task, onStatus }: { task?: Task; onStatus: (completed: boolean) => void }) {
   return <>
     <Field label="Issue 名称" name="title" required defaultValue={task?.title} maxLength={200} placeholder="你想完成什么？" />
     <Field label="目标" name="goal" defaultValue={task?.goal} multiline rows={3} placeholder="为谁解决什么问题，为什么值得做？" />
     <Field label="验收条件" name="acceptance" defaultValue={task?.acceptance} multiline rows={3} placeholder="写下可以观察或验证的完成依据" />
     <div className="form-columns"><Field label="负责人" name="owner" defaultValue={task?.owner} maxLength={200} placeholder="对结果负责的人" />
-      {task ? <label className="form-field"><span>Issue 状态</span><select name="status" defaultValue={task.status}><option value="draft">待推进</option><option value="active">进行中</option><option value="blocked">待处理</option><option value="archived">已归档</option></select></label> : null}
+      {task ? <label className="form-field"><span>Issue 状态</span><select name="status" defaultValue={task.status} onChange={event => onStatus(event.target.value === 'completed')}>
+        {taskStatuses.map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}
+      </select></label> : null}
     </div>
     <Field label="需求来源" name="source" defaultValue={task?.source} maxLength={2000} placeholder="业务事项、文档链接或来源说明" />
-    {task ? <p className="form-hint">修改目标或验收条件后，旧范围的证据与决定将标为过期。归档只保留历史，不表示交付完成。</p> : null}
+    {task ? <p className="form-hint">标为已完成后仍可编辑或重新推进，验收结果保持不变。归档后工作记录只读。修改目标或验收条件会使旧范围的证据与决定过期。</p> : null}
   </>;
 }
 

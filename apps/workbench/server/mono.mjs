@@ -1,8 +1,10 @@
+import { manualSetup, materialCoverage, unmaintained } from './mono-setup.mjs';
+import { selectWorkflows } from './workflow-intent.mjs';
 import { createHash } from 'node:crypto';
 import { requirePermission } from './task-access.mjs';
 import { initialPublication } from './mono-defaults.mjs';
 import { createBranchHandler, branchView } from './mono-branches.mjs';
-import { knowledgeReviewStatus } from './knowledge-manager.mjs';
+import { inspectReferences, reviewSource, workflowGaps } from './mono-references.mjs';
 import * as z from 'zod';
 import { AppError, badRequest } from './errors.mjs';
 import { entry, workflow } from './mono-schema.mjs';
@@ -48,37 +50,14 @@ function validateReferences(entries, flows) {
 }
 
 function discover(project, current, goal) {
-  const exploring = /(?:先别|暂不|不要|先不|无需|不急着)(?:开始|直接)?(?:开发|实现|动手|写代码|改代码|实施)|值不值得|是否值得|如何创新|如何继续推进|牵扯到|影响哪些|有什么影响|怎么推进|缺少什么功能/u.test(goal);
-  const matches = current.workflows.map(flow => {
-    const terms = new Set(flow.keywords.map(word => word.toLowerCase()));
-    const matched = [...terms].filter(term => goal.includes(term));
-    const { id, title, appliesTo, version } = flow;
-    return { id, title, appliesTo, version, matched };
-  });
-  const intent = goal.replace(/^(?:请|帮我|先|麻烦|一下|\s)+/u, '');
-  const leading = matches.filter(flow => flow.matched.some(term => intent.startsWith(term)));
-  const analysis = matches.filter(flow => /分析|探索|调研|评估/.test(flow.title));
-  if (exploring) {
-    for (const flow of analysis) flow.matched.push('探索意图');
-  }
-  const pool = exploring ? analysis : leading.length ? leading : matches;
-  const best = Math.max(...pool.map(flow => flow.matched.length));
-  const candidates = pool.filter(flow => best > 0 && flow.matched.length === best);
-  const status = candidates.length === 0 ? 'no_match' : candidates.length > 1 ? 'ambiguous' : 'matched';
-  return { project, revision: current.revision,
-    workflows: matches.map(({ id, title, appliesTo, version }) => ({ id, title, appliesTo, version })),
-    manualVersion: current.manualVersion, candidates, status,
+  const selection = selectWorkflows(current.workflows, goal);
+  const gaps = current.entries.filter(unmaintained).map(({ id }) => ({ id, status: 'unmaintained',
+    message: '项目规则待补充，请在项目手册填写仓库职责和业务规则，或选择已核实的来源。' }));
+  if (selection.status === 'no_match') gaps.push({ status: 'missing_workflow', message: selection.reason });
+  return { project, revision: current.revision, ...selection, gaps,
+    workflows: current.workflows.map(({ id, title, appliesTo, version }) => ({ id, title, appliesTo, version })),
+    manualVersion: current.manualVersion,
     entries: current.entries.map(({ id, summary, scope }) => ({ id, summary, scope })) };
-}
-
-function reviewStatus(store, source) {
-  const { reviews, proposals } = store.knowledge.getSource(source.id);
-  const review = reviews[0];
-  if (review?.decision === 'withdrawn') return 'denied';
-  if (review && knowledgeReviewStatus(source, review, new Date()) !== 'current') return 'conflict';
-  if (proposals.some(item => item.proposalKind === 'conflict' && item.sha256 === source.sha256 &&
-      item.sourceVersion > (review?.sourceVersion ?? 0))) return 'conflict';
-  return 'available';
 }
 
 async function resolveEntry(store, sources, item) {
@@ -86,7 +65,7 @@ async function resolveEntry(store, sources, item) {
     return { ...item, path: '手册 / ' + item.summary, sha256: createHash('sha256').update(item.content).digest('hex') };
   }
   const { source } = await sources.projectSource(item.sourceId);
-  if (!source || reviewStatus(store, source) !== 'available') throw badRequest(item.id + ' 的项目来源不可用或需复核。');
+  if (!source || !['current', 'unreviewed'].includes(reviewSource(store, source).state)) throw badRequest(item.id + ' 的项目来源不可用或需复核。');
   return { ...item, sha256: source.sha256, path: source.path };
 }
 
@@ -167,7 +146,7 @@ export async function monoRequest({ store, sources, method, url, readBody }) {
       }
       if (input?.item) {
         const result = await publishEdit(store, sources, input);
-        return { ...result, history: store.mono.history() };
+        return { ...result, setup: manualSetup(result), history: store.mono.history() };
       }
       return publish(store, sources, input);
     }
@@ -176,7 +155,8 @@ export async function monoRequest({ store, sources, method, url, readBody }) {
       if (revision && !/^[1-9]\d{0,14}$/.test(revision)) throw badRequest('版本无效。');
       const saved = store.mono.read(revision ? Number(revision) : undefined);
       if (!saved && revision) missing('版本不存在。');
-      return { ...saved, revision: saved?.revision ?? 0, history: store.mono.history() };
+      if (saved && url.searchParams.has('materials')) return { files: await materialCoverage(store, sources, saved) };
+      return { ...saved, ...(saved && { setup: manualSetup(saved) }), revision: saved?.revision ?? 0, history: store.mono.history() };
     }
   }
   if (method !== 'GET' || parts.length !== 4) missing('找不到手册操作。');
@@ -188,7 +168,8 @@ export async function monoRequest({ store, sources, method, url, readBody }) {
     if (!current) missing('项目尚未发布手册。');
     const goal = query.get('goal')?.trim().toLowerCase();
     if (!goal) throw badRequest('请提供工作目标。');
-    return discover(project, current, goal);
+    const result = discover(project, current, goal);
+    return { ...result, gaps: [...result.gaps, ...await workflowGaps(current, inspectReferences(store, sources), project)] };
   }
   const version = Number(query.get('version'));
   if (!Number.isSafeInteger(version) || version < 1) throw badRequest('需要明确的版本号。');
@@ -202,12 +183,5 @@ export async function monoRequest({ store, sources, method, url, readBody }) {
   if (parts[3] !== 'entry' || saved.manualVersion !== version) missing('找不到指定手册版本。');
   const item = saved.entries.find(entry => entry.id === itemId);
   if (!item) missing('找不到手册条目。');
-  if ('content' in item) return { ...item, version, status: 'available' };
-  const { status, source } = await sources.projectSource(item.sourceId);
-  const gap = { id: item.id, version, sourceId: item.sourceId, expectedSha256: item.sha256 };
-  if (!source) return { ...gap, status };
-  const review = reviewStatus(store, source);
-  if (review !== 'available') return { ...gap, status: review };
-  if (source.sha256 !== item.sha256 || source.path !== item.path) return { ...gap, status: 'conflict' };
-  return { ...item, version, status: 'available', content: source.content };
+  return inspectReferences(store, sources).entry(item, version, !query.has('metadata'));
 }

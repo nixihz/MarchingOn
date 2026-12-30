@@ -25,7 +25,7 @@ export const accessEventSchema = s.object({ ...change, version: integer(1), prev
   actor: text(64), at: text(40) }, true);
 export const accessSummarySchema = s.object({
   version: integer(1), permissions: s.array(s.enum(operations)),
-  memberships: s.array(s.object({ ...group, role }, true)),
+  memberships: s.array(s.object({ ...group, role, kind: s.optional(s.enum(['member', 'group'])) }, true)),
 }, true);
 export const accessViewSchema = s.object({
   projectId: text(128), summary: accessSummarySchema,

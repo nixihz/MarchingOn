@@ -6,6 +6,7 @@ export const statusLabels: Record<TaskStatus, string> = {
   draft: '待推进',
   active: '进行中',
   blocked: '待处理',
+  completed: '已完成',
   archived: '已归档',
 };
 

@@ -1,6 +1,6 @@
 # 从 Codex 或 Claude Code 接续工作任务
 
-默认只配置 MarchingOn MCP。用户显式说明项目或通过项目声明接入。宿主需要额外操作指导时，可安装 [兼容 Skill](../.agents/skills/marchingon/SKILL.md)。
+只需配置 MarchingOn MCP。用户显式说明项目或通过项目声明接入。操作指引由 MCP 提供。
 
 ## 同一连接切换项目
 
@@ -18,7 +18,21 @@ MarchingOn 项目：platform-admin
 
 旧单项目客户端可继续省略原先可选的 `project`。多项目实例省略项目时，列表、搜索、创建草稿和目标查询返回 `project_required`。只有旧任务 ID 时，服务端先核对身份可见的任务归属再接续；同时提供项目时必须相符。原先必填项目的工具仍须传入，个人任务仍只对创建身份可见。
 
+## 在当前客户端核对连接
+
+在「Agent 接入」复制核对指令，粘贴到要工作的会话。对照客户端工具清单与 `discover_workflows` 的 `connection`，核实实例、正式项目 ID、角色和权限。未启用角色的项目返回 `roles: null`。宿主没有提供的信息记为未知。只有当前连接实际提供 `record_progress` 且 `canRecordProgress` 为真，才具备记录工作的条件。自检不试写。工具清单、网页试读、复制配置都不能单独证明写权限。
+
+只读模式用 `get_workflow` 和 `get_mono_entry` 核对版本、来源和缺口。初始化提示标为 `unmaintained`，由维护者补充。令牌失效请核对原配置，服务离线请核对地址和端口，项目不可读请先核对声明与当前身份，再联系负责人。排障只报告状态，不粘贴正文、凭据或请求头。
+
+## 按工作日接续
+
+`resume_work.query` 和 `get_context.goal` 支持今天、昨天、YYYY-MM-DD 或年月日。可传 `timeZone`，默认 Asia/Shanghai。响应 `dateRange` 标明本地日期范围，从 start 当天零点到 endExclusive 零点前。按当前范围有效记录和关闭记录的时间筛选，仅无记录时用任务更新时间。时间不清或编号冲突时核对 `clarification`，不要放宽日期重试。明确的 taskId 直接读取。
+
+状态和待办分别核对。手动标为已完成后，未结事项仍在「待处理」、`list_my_work` 和 `resume_work` 的 `unresolved` 中。未通过或未确认的关闭记录须按原 ID 复验，独立事项通过不能替代复验。归档仍按原规则处理。
+
 ## 在代码合并前维护知识
+
+先核对当前连接是否开放保存和合并操作。只能查看差异时，保留分支并说明尚未同步的内容。以下步骤适用于提供相应工具的连接。
 
 1. 宿主先核对仓库标识与当前 Git 分支。用 `get_context({project, goal, git: {repository, branch}})` 精确匹配开放的[知识分支](knowledge-branches.md)。多匹配时请用户选择 `knowledgeBranchId`，无匹配时确认是否新建。只传 `knowledgeBranchId` 也可直接读取；两者都不传才读主干。
 2. 用 `list_knowledge_branches({project})` 核对 `mainRevision`。调用 `create_knowledge_branch` 时提供该版本、`name`、`links: [{repository, branch}]` 和可选的 `taskId`。这不会操作 Git。独立维护知识时可传空数组。
@@ -30,29 +44,47 @@ MarchingOn 项目：platform-admin
 
 - 查资料用 `get_context`，提供项目和自然语言目标。它返回候选、流程指令、手册目录、可用性与相关任务。按需读取原文。简单咨询只读。
 - 确认决定、产生成果、遇到阻塞时用 `record_progress`。首次传项目、标题、目标和唯一请求标识。接续时传项目、任务 ID、原 scopeVersion 和新的请求标识。保留 get_context 返回的 basis。同一次写入回执未知时以原输入与原标识核对。
-- 用 `resume_work` 按任务 ID 或关键词接续。关键词查询优先匹配完整标题，多个同名任务仍需选择。核对 changes、conflicts、当前范围与工作历史。相同问题的相反决定需核对后用 correction 引用原记录修正。已处理的阻塞或下一步可用 correction 和 resolved 关闭。
+- 用 `resume_work` 按任务 ID 或关键词接续。明确编号优先于相似标题。多个同名任务仍需选择。核对 changes、conflicts、当前范围与工作历史。相同问题的相反决定需核对后用 correction 引用原记录修正。已处理的阻塞或下一步可用 correction 和 resolved 关闭。
+- `get_task` 的 `work` 显示实际工作分组和有效记录。任务状态为 `draft` 时也可能有阻塞。`get_context` 只有一个相关任务时提供 `suggestedRead`，请核对目标后再接续。
+- `resume_work` 返回的 `recordScope` 可用于追加记录。若依据有变化，先核对 `changes`。标题和最近成果各有一个明确版本号且两者不一致时，`titleWarning` 给出核对线索。只有用户明确要求时才更新标题。
+- 记录障碍用 `blocker`。需要人决定或验收时另记 `next_step`，分别传 `attention: decision` 或 `attention: acceptance`。记录成果需给出 `reference`，已确认决定需提供 `topic` 与 `reason`。
 - `list_my_work` 与 Web 采用同样的待决定、待验收、阻塞和进展顺序。个人任务仅对创建身份可见，历史任务沿用原工作台范围。接续标为 `legacy` 的任务时，用 `source` 引用原任务链接，将个人进展保存到新任务。只读 `--mono` 只提供手册与流程查询。
 - 如果接入失败或当前宿主禁止写入，说明哪些内容尚未同步。选择流程和记录进展均不会授予工程执行、验收或发布权限。
+
+### Issue 状态
+
+`record_progress` 只追加记录。`resume_work` 和新记录回执返回 `statusAdvice`，`get_task` 和 `get_task_progress` 在 `work` 中提供同一建议。执行已授权的工作时，核对建议与实际情况，再用 `update_task` 和最新 `task.version` 更新。只读、仅记事和重放不改状态。
+
+| 工作节点 | 状态处理 |
+| --- | --- |
+| 只记录目标或计划 | 保留 `draft`。 |
+| 实际开始或恢复工作 | 更新为 `active`。关闭阻塞后先确认已恢复执行。 |
+| 问题阻止继续推进 | 记录 `blocker`，更新为 `blocked`。 |
+| 等待人工决定或验收 | 记录 `next_step` 和相应的 `attention`，保留待确认事项。 |
+| 目标达成，必要验证和所需人工验收已通过 | 核对成果后更新为 `completed`。单条成果不会自动完成 Issue。 |
+| 用户明确要求归档 | 更新为 `archived`。重新推进已完成或已归档事项也须明确要求。 |
+
+`statusAdvice.update` 提供建议的更新参数。存在未解决的阻塞、待决定、决定冲突或待验收记录时，MCP 拒绝完成请求。个人 Issue 有验收条件时，在当前范围记录待验收事项，取得负责人确认后用 `correction` 关闭待办，按实际结论传 `acceptanceResult`。只有 `passed` 表示通过，`failed` 或缺少结论时不能标记完成。多项验收分别核对。复验时新建待验收的 `next_step`，用 `recheckOf` 引用同一范围内未通过或未确认的关闭记录 ID。复验只更新该项结论。工程任务有验收条件或清单时还需核对当前成果的验收结果。不能在同一次更新中改动目标或验收条件并标记完成。
 
 没有源码时，从 MarchingOn 主站的[安装指南](https://marching-on.example.com/install/)下载 Codex 安装包。安装页需要平台访问权限；安装包不包含工作台。下文的仓库内接入步骤适用于开发者，主站的构建与发布见[托管部署说明](hosted.md)。
 
 ## 普通用户：在对话里接续任务
 
-维护者完成接入后，直接用自然语言描述任务。在 Codex 中不用点名 Skill 或工具。提供任务链接最准确；只有名称也可以，遇到重名时只需确认是哪一项。
+维护者完成接入后，直接用自然语言描述任务。提供任务链接最准确，只有名称也可以。遇到重名时只需确认是哪一项。
 
 在同一条对话里可以这样说，每步都针对原任务：
 
 1. **查进度**：「MarchingOn 里，列表失败后重试这项任务到哪了？告诉我当前阶段、建议下一步和待我决定的事项。」
-2. **更新状态**：「把刚查到的这项任务标为阻塞。」用户明确要求时才修改任务状态。宿主提示审批时，先核对任务和变更。
-3. **跟进变化**：「根据刚才查进度时的记录，帮我确认状态有没有变成阻塞，并告诉我现在的下一步。」只核对当前对话中的变化，不会开启后台提醒。等待超时只表示这轮未观察到变化，不代表任务失败。
+2. **记录阻塞**：「在这项任务里记录阻塞原因，测试环境还没准备好。」用 `record_progress` 追加阻塞记录。仅要求记录时保持原状态。
+3. **跟进变化**：「重新读取这项任务，确认刚才的阻塞记录和下一步。」用 `resume_work` 回读同一任务，核对原记录和新增内容。
 
-也可以直接请 Agent 补充验收条件，或从当前资料包启动已登记的分析。任务状态不是验证通过、业务验收或发布完成的证明。未接入时，仍可在网页打开同一条任务。
+补充验收条件或启动分析前，先核对当前连接是否提供对应工具。验证、业务验收和发布分别核对各自的证据。未接入时，仍可在网页打开同一条任务。
 
-只想补充知识时，可以直接说「把这条经验补进项目知识」。先定位已登记的来源，向维护者提交修改建议。维护者确认并更新原文后，从「复用中心」采集新版本、核对影响并登记评审。不必新建任务；新来源由维护者按固定来源规则接入。
+只想补充知识时，可以直接说「把这条经验补进项目知识」。先用 `list_knowledge_sources` 查重。外部文件在原处修改后重新采集，自建文档可通过 MCP 登记或修订。核对影响后再评审，无需建单。详见[复用中心 MCP](reuse-mcp.md)。
 
 ## 接入
 
-以下步骤由维护者执行。日常使用连接已有工作台；只想验证 Skill 和 MCP 时，直接走[自然语言演练](#自然语言演练)，不需要启动日常服务或改动用户级配置。
+以下步骤由维护者执行。日常使用连接已有工作台。验证 MCP 时可直接运行[自然语言演练](#自然语言演练)，无需启动日常服务或改动用户级配置。
 
 ### 登记 MCP 并核对连接
 
@@ -84,34 +116,25 @@ codex mcp add marchingon -- "$(node -p 'process.execPath')" "$PWD/apps/workbench
 
 第二条命令替换同名的用户级登记。先核对原登记；若需同时保留，请另取名称。新开会话并回读已知的云端任务，不用本机任务验证云端连接。会话过期后重新执行第一条命令。云端未配置的本机连接器仍不可用。
 
-### 可选兼容 Skill
-
-在仓库内打开已信任的 Codex 会话，使用仓库自带的 [`.agents/skills/marchingon`](../.agents/skills/marchingon/SKILL.md)。如果还要在仓库外使用，在仓库根目录执行以下命令。已有同名 Skill 或链接时，先核对其来源，不要覆盖。
-
-```sh
-mkdir -p "$HOME/.agents/skills"
-ln -s "$PWD/.agents/skills/marchingon" "$HOME/.agents/skills/marchingon"
-```
-
-新开 Codex 会话，在 Skill 选择器中确认能找到 `marchingon`。确认新版可用后，再按原安装方式移除旧版独立 Skill，避免重复触发。如果移动了仓库，要重新核对链接。下文的 Claude Code 接入命令只登记 MCP，不会安装 Skill。
-
 ### 接入排查
 
 | 现象 | 先核对 |
 | --- | --- |
-| Codex 找不到 Skill | 仓库是否受信任，或用户级链接是否指向包含 `SKILL.md` 的现有目录。修正后新开会话。 |
 | 工具不可见，或查不到已知任务 | 托管版先核对 Token 是否过期或撤销、配置地址是否为托管工作台；本地版核对脚本、Node.js、端口及所连实例，不启动第二份日常服务。 |
-| 能查询但不能更新 | 核对用户是否明确要求该项写入，宿主是否允许调用 `update_task`。如返回版本冲突或写入结果不明，先回读原任务，不盲目重试。 |
+| 能查询但不能更新 | 核对用户授权和当前连接提供的写入工具。追加工作记录用 `record_progress`。如返回版本冲突或写入结果不明，先回读原任务。 |
 
 ## 工具与回读
+
+下表列出仓库版 MCP 的工具。托管连接或宿主可能只开放部分操作，以当前连接的工具清单为准。
 
 | 目的 | 工具 | 行为 |
 | --- | --- | --- |
 | 获取依据 | `get_context`、`get_mono_entry` | 核对项目与目标，按需读取指定版本的原文。 |
+| 复用中心 | `list_knowledge_sources`、`list_capabilities`、`list_project_templates`、`list_onboarding` | 先查阅项目资产与可见实例，再按[操作清单](reuse-mcp.md)维护、评测或创建 Issue。 |
 | 知识分支 | `list_knowledge_branches`、`get_knowledge_branch`、`create_knowledge_branch`、`save_branch_item`、`delete_branch_item`、`discard_knowledge_branch`、`merge_knowledge_branch` | 在分支保存文档和流程。核对差异、代码合并依据及用户授权后才合入知识主干。 |
 | 接续与待办 | `resume_work`、`list_my_work` | 核对现有任务、有效决定、成果、阻塞、剩余工作与依据变化。 |
 | 保存工作 | `record_progress` | 新任务提供标题和目标，已有个人任务使用 `taskId` 和 `scopeVersion`。记录时保留 `basis`。 |
-| 找任务与更新 | `list_tasks`、`get_task`、`create_task_draft`、`update_task` | 找到原任务再操作。更新只保存用户明确提供的内容。只有明确要求时才改状态；修改目标或验收条件会使旧范围依据过期。 |
+| 找任务与更新 | `list_tasks`、`get_task`、`create_task_draft`、`update_task` | 找到原任务再操作。更新只保存用户明确提供的内容。按工作节点和授权范围同步状态。修改目标或验收条件会使旧范围依据过期。 |
 | 查进度与跟进 | `get_task_progress`、`wait_task_progress` | 返回当前任务的推进阶段、建议下一步、待决事项和证据引用。核对一次更新时，用同一任务更新前查到的 `observation` 跟进变化；默认等待 10 秒，最多 20 秒。 |
 | 准备资料 | `project_options`、`assemble_context`、`freeze_context`、`read_context` | 已绑定任务继承项目配置；未绑定任务先核对 `contextTargets`，仅在确认匹配且 `available=true` 时显式传入 `targetId`。唯一登记项不是默认项目。先看候选和缺口，再固定；指定来源才读取正文。 |
 | 分析与方案检查 | `start_analysis`、`get_analysis_run` | 在用户授权后使用工作台登记的分析宿主。独立检查引用同包成功的分析，不重复启动已有请求。 |
@@ -137,20 +160,20 @@ MCP 是操作入口，不是新任务服务，不直接启动模型或写业务�
 
 默认路径在工作台目录运行 `pnpm verify:native-mcp`。需要可用的 Codex 与 Claude Code 模型通道。脚本在临时项目登记合成资料和随机验收编号，检查 Codex 记录的决定，再由 Claude Code 只读接续。默认仅使用客户端登录状态。使用已配置的 Codex 模型通道时可运行 `MARCHINGON_NATIVE_USE_PROFILE=1 pnpm verify:native-mcp`，脚本对当前演练停用其他已登记服务。结束后清理临时项目。
 
-### 可选 Skill 兼容演练
+### Codex MCP 演练
 
-在仓库根目录运行 `task verification:codex-skill`。需要 Node.js 24、pnpm 10、已安装的工作台依赖，以及支持 `exec --json` 与 `config/read` 的 Codex。命令优先使用 `MARCHINGON_CODEX_BIN`，其次使用当前桌面会话的 `CODEX_APP_RUNTIME_CLI_PATH`，最后查找 `codex`。
+在仓库根目录运行 `task verification:codex-mcp`。需要 Node.js 24、pnpm 10、已安装的工作台依赖，以及支持 `exec --json` 与 `config/read` 的 Codex。命令优先使用 `MARCHINGON_CODEX_BIN`，其次使用当前桌面会话的 `CODEX_APP_RUNTIME_CLI_PATH`，最后查找 `codex`。
 
-命令使用当前环境的 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`。通道须支持 `/models` 和 Responses API；可用 `MARCHINGON_CODEX_MODEL` 指定模型，默认 `group/gpt-6.2-astra`。预检核对通道列出该模型，并读取临时 Codex 的生效配置，确认只为 `update_task` 单独批准写入。模型调用有时限，不自动切换通道或重跑演练；凭据不写入日志或临时配置。
+命令使用当前环境的 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`。通道须支持 `/models` 和 Responses API；可用 `MARCHINGON_CODEX_MODEL` 指定模型，默认 `group/gpt-6.2-astra`。预检核对通道列出该模型，并读取临时 Codex 的生效配置，确认只为 `record_progress` 单独批准写入。模型调用有时限，不自动切换通道或重跑演练；凭据不写入日志或临时配置。
 
-Codex 只接收合成任务，不直接调用其 MCP 工具替代自然语言验证。脚本从 Codex 事件核对 Skill 自动触发与调用顺序，再从临时 SQLite 核对最终状态。成功或失败均清理临时实例和配置；不启动日常服务，也不纳入 `task check`。可把终端输出作为本次验收记录。
+Codex 只接收合成任务。演练禁用宿主技能发现和终端工具。脚本核对 Codex 通过 MCP 接续原任务、追加进展和回读记录的顺序，再从临时 SQLite 确认只追加一次。成功或失败均清理临时实例和配置。演练不启动日常服务，也不纳入 `task check`。
 
 ## 本轮验收
 
 Remotion 的 V4 实录显示，工作台虽已保存上下文、检查与交付依据，Builder 仍需逐页找记录、转述依据并重填已有信息。接入按以下行为验收：
 
 - Agent 能在对话中创建任务草稿，也能按标题找到已有任务；工作台和另一宿主打开的是同一条记录。创建回执丢失后，同请求只回读已有草稿。
-- Agent 可按明确指令补充目标、验收条件等资料，或更新任务状态。旧任务修订不能覆盖他人变更，任务状态不代表任何阶段已完成。
+- Agent 可按明确指令补充目标、验收条件等资料，按工作节点同步状态。旧任务修订不能覆盖他人变更，任务状态不代表任何阶段已完成。
 - 对话和工作台共用阶段与下一步规则。Agent 可在当前会话等待一次变化，回报真实运行或状态；来源不可用时提示待核实，不当作空记录。
 - Agent 依据任务目标与验收装配资料，查看缺口并固定上下文。上下文正文按来源读取；资料或范围变化后，旧包不能作为当前执行依据。
 - 用户授权后，Agent 可用当前资料包启动已登记的分析或同包独立检查，并回读原运行。

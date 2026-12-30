@@ -68,6 +68,11 @@ function GrantFields({ team, editor }: { team: Team; editor: Extract<Editor, { a
   const isGroup = kind === 'group';
   const group = isGroup && team.groups.find(g => g.id === target);
   const label = isGroup ? '用户组' : '成员';
+  const affected = group ? group.subjects : target && !isGroup ? [target] : [];
+  const remaining = affected.map(subject => ({ subject, grants: project.grants.filter(grant => {
+    if (grant.kind === kind && grant.target === target) return false;
+    return grant.kind === 'member' ? grant.target === subject : team.groups.some(item => item.id === grant.target && item.subjects.includes(subject));
+  }) }));
   return <>
     <Field label={label}><select required name="target" value={target} onChange={e => setTarget(e.target.value)}>
       <option value="">请选择{label}</option>
@@ -80,7 +85,12 @@ function GrantFields({ team, editor }: { team: Team; editor: Extract<Editor, { a
     </select></Field>
     <p>仅影响项目「{project.name}」。{group && `该组现有 ${group.subjects.length} 人，后续加入的成员也将获得相同权限。`}</p>
     {previous?.role === 'Owner' && <p>交接前，请确认其他负责人已经能登录并管理此项目。</p>}
-    {previous && <p>当前角色：{roleNames[previous.role]}。移除这项授权不会撤销其他途径授予的权限。</p>}
+    {previous && <details open={kind === 'member'}><summary>移除此授权后仍有效的来源</summary>
+      {remaining.length ? <ul>{remaining.map(({ subject, grants }) => <li key={subject}>{grantName(team, 'member', subject)} · {grants.length
+        ? grants.map(grant => `${grant.kind === 'member' ? '个人授权' : grantName(team, 'group', grant.target)}（${roleNames[grant.role]}）`).join('、')
+        : '无其他项目授权'}</li>)}</ul> : <p>当前没有受影响成员。</p>}
+      <p>本次操作不会修改平台准入或撤销个人 MCP Token。</p>
+    </details>}
   </>;
 }
 

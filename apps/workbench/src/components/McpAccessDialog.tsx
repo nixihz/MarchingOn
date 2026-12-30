@@ -20,7 +20,7 @@ function IssuedConfig({ issued }: { issued: IssuedMcpToken }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(config);
-      setFeedback('配置已复制。');
+      setFeedback('配置已复制。请在「Agent 接入」复制只读核对指令，到当前客户端验证。');
     } catch {
       setShow(true);
       setFeedback('无法自动复制，请手动复制下方配置。');
