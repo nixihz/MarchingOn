@@ -18,7 +18,7 @@ export const realReleaseBlockers = [
   '真实业务负责人、发布权限和本次原生卡点批准尚未核实。',
   '生产阶段 noParallel=false、concurrencyConfig.enable=false，无法证明文档要求的串行发布。',
   '预发镜像 :release 为可变标签，缺少可核实的不可变制品 digest。',
-  'Codeup Tag 与唯一来源 commit 的关联尚未核实；历史成功不能证明本次发布资格。',
+  'Git Tag 与唯一来源 commit 的关联尚未核实；历史成功不能证明本次发布资格。',
   'Shipyard 启动、批准、回退写接口未接通；目前只读观测历史运行。',
 ];
 

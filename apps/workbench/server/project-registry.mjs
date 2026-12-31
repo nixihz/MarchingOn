@@ -24,7 +24,7 @@ const engineeringToolchain = fileURLToPath(new URL(platformDefaults.engineering.
 // 项目身份只登记一次，读取、工程执行与线上只读连接分别保留各自边界。
 const registrations = applyRehearsalRegistration([{
   id: 'demo-demand', name: 'demo-demand', rootPath: '/path/to/workspace/demo-demand',
-  repository: 'https://codeup.example.com/acme/org/demo/demo-demand.git',
+  repository: 'https://git.example.com/acme/org/demo/demo-demand.git',
   context: {
     includePaths: ['AGENTS.md', 'DESIGN.md', 'README.md', 'Taskfile.yml', 'package.json',
       'frontend/AGENTS.md', 'frontend/Taskfile.yml', 'frontend/package.json', 'frontend/src', 'frontend/scripts',
@@ -46,10 +46,10 @@ const registrations = applyRehearsalRegistration([{
   release: {
     local: { targetId: 'local-demo', providerTargetId: 'local-release://demo-demand' },
     shipyard: {
-      organizationId: '6ebb90c2a93c8ee9896af5d3', workflowSn: '1f4dc0cd693891a8d73c5b795d55af52',
+      organizationId: '000000000000000000000001', workflowSn: '00000000000000000000000000000010',
       stages: [
-        { id: 'demo-test', name: 'demo-demand 测试阶段', stageSn: '40696323a83060f8b35a0e00e5d8f5f6', pipelineId: '9000001', environment: 'test-1' },
-        { id: 'demo-prod', name: 'demo-demand 生产阶段', stageSn: '0e2ea588afbed56f8cd571ec5452703c', pipelineId: '9000002', environment: 'prod' },
+        { id: 'demo-test', name: 'demo-demand 测试阶段', stageSn: '00000000000000000000000000000011', pipelineId: '9000001', environment: 'test-1' },
+        { id: 'demo-prod', name: 'demo-demand 生产阶段', stageSn: '00000000000000000000000000000012', pipelineId: '9000002', environment: 'prod' },
       ],
     },
   },
@@ -61,13 +61,13 @@ const registrations = applyRehearsalRegistration([{
       targets: [
         {
           id: 'k8s-demo-demand-a-ns-a', name: 'Demand · demo-a / ns-a',
-          context: 'prod-demo-a', namespace: 'ns-a', clusterUid: 'e4a99ef7-7976-54cc-a70b-f9471db853aa',
-          deploymentUid: '78d15022-4330-5b48-88a4-0d3a02a40ebb',
+          context: 'prod-demo-a', namespace: 'ns-a', clusterUid: '00000000-0000-4000-8000-000000000101',
+          deploymentUid: '00000000-0000-4000-8000-000000000102',
         },
         {
           id: 'k8s-demo-demand-b-prod', name: 'Demand · demo-b / prod',
-          context: 'prod-demo-b', namespace: 'prod', clusterUid: 'e56515c7-9529-5439-8acb-2dc9d343e0be',
-          deploymentUid: '9ce8029c-e54f-54ea-9353-59618feb8bd6',
+          context: 'prod-demo-b', namespace: 'prod', clusterUid: '00000000-0000-4000-8000-000000000201',
+          deploymentUid: '00000000-0000-4000-8000-000000000202',
         },
       ],
     },

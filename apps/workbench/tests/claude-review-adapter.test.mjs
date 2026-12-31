@@ -149,7 +149,7 @@ test('uses isolated arguments and environment, preserves frozen review data, and
   const { adapter, env, observations } = await fixture(t);
   const injected = {
     HOME: '/not/exposed/home', CLAUDE_CONFIG_DIR: '/not/exposed/config', XDG_CONFIG_HOME: '/not/exposed/xdg',
-    DSH_TOOL_SERVER_URL: 'not inherited', CLAUDE_CODE_OAUTH_TOKEN: 'not inherited', ANTHROPIC_AUTH_TOKEN: 'not inherited',
+    HOST_TOOL_SERVER_URL: 'not inherited', CLAUDE_CODE_OAUTH_TOKEN: 'not inherited', ANTHROPIC_AUTH_TOKEN: 'not inherited',
     ANTHROPIC_CUSTOM_HEADERS: 'not inherited', CLAUDE_CODE_USE_BEDROCK: '1', HTTPS_PROXY: 'not inherited',
     NODE_OPTIONS: '--require=/not/exposed/inject', TMPDIR: '/not/exposed/temp', ANTHROPIC_MODEL: 'not inherited',
   };

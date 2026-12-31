@@ -30,12 +30,22 @@ coverage/
 *.sqlite3-*
 *.db
 *.db-*
+*.sql
+*.dump
+*.bak
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets/
+credentials/
 /artifacts/
 
-# 本地事项以 Markdown 留档，抓取结果、快照和临时脚本留在本机。
-/.scratch/**/*
-!/.scratch/**/
-!/.scratch/**/*.md
+# 本地事项与阶段验证记录可能含历史部署 ID、内部路径或演练证据，留在本机。
+/.scratch/
+/apps/workbench/*VERIFICATION.md
+/sites/*/VERIFICATION.md
 
 # 个人 Skill 链接依赖本机安装路径；项目维护的 Skill 随源码提交。
 /.dsh/

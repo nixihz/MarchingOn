@@ -15,7 +15,7 @@ const stageDefinition = {
 const runDetail = { pipelineRun: {
   pipelineId: Number(target.pipelineId), pipelineRunId: 14, status: 'SUCCESS', createTime: 1787295256000, updateTime: 1787296260000,
   creator: 'private-person',
-  sources: [{ type: 'codeup', sign: 'demo_demand', data: { branch: 'v0.0.5', repo: target.repo,
+  sources: [{ type: 'git', sign: 'demo_demand', data: { branch: 'v0.0.5', repo: target.repo,
     commit: JSON.stringify([{ commitId: sha, commitAuthor: 'private-author', commitMsg: 'private-message' }]) } }],
   stages: [{ index: 'release_gate', name: '研发卡点', stageInfo: { status: 'SUCCESS', jobs: [{
     jobSign: 'release_gate-manual_validate', name: '研发卡点', status: 'SUCCESS',

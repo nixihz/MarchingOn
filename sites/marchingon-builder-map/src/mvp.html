@@ -37,7 +37,7 @@
 <section class="section">
   <div class="contract">
     <div class="contract-top"><strong>首选样板：demo-demand 现有列表的低风险筛选改动</strong><span>候选场景 · B0 确认</span></div>
-    <div class="contract-body"><p><strong>保留完整终点：</strong>从真实 Meegle 需求、实现预览、返修验证到验收合并，再由有权限的人经当前真实系统发布，完成线上验收、实际使用与反馈回流。</p><p class="excludes"><strong>缩小实现范围：</strong>一个项目、一个活跃任务、一种现有 Agent 宿主。具体字段、人员、预览与发布路径尚待确认；不引入数据库迁移、共享协议包发布或新权限模型。</p></div>
+    <div class="contract-body"><p><strong>保留完整终点：</strong>从真实业务需求、实现预览、返修验证到验收合并，再由有权限的人经当前真实系统发布，完成线上验收、实际使用与反馈回流。</p><p class="excludes"><strong>缩小实现范围：</strong>一个项目、一个活跃任务、一种现有 Agent 宿主。具体字段、人员、预览与发布路径尚待确认；不引入数据库迁移、共享协议包发布或新权限模型。</p></div>
   </div>
 </section>
 
@@ -52,7 +52,7 @@
     <button data-flow="5" aria-pressed="false"><span>06</span><strong>验收与合并</strong></button>
     <button data-flow="6" aria-pressed="false"><span>07</span><strong>人工发布</strong></button>
     <button data-flow="7" aria-pressed="false"><span>08</span><strong>验收与反馈</strong></button>
-  </div><div class="flow-detail" aria-live="polite"><span class="detail-label" data-flow-label>任务起点</span><p data-flow-human><strong>Builder：</strong>选择真实需求，明确价值、范围和验收</p><p data-flow-proof><strong>交接产物：</strong>Meegle 引用、负责人、成功场景与未知项</p></div></div>
+  </div><div class="flow-detail" aria-live="polite"><span class="detail-label" data-flow-label>任务起点</span><p data-flow-human><strong>Builder：</strong>选择真实需求，明确价值、范围和验收</p><p data-flow-proof><strong>交接产物：</strong>需求引用、负责人、成功场景与未知项</p></div></div>
 </section>
 
 <section class="section" aria-labelledby="cap-heading">
@@ -66,7 +66,7 @@
     <div class="mini-row"><strong>工具组 · 02</strong><span class="mark adapter">代码准备与查询</span><p><code>code.prepare / inspect</code>：调用 codetree 准备或接续代码副本。运行环境、服务依赖与资源状态单独检查，不能因 worktree 已建就判定可运行。</p></div>
     <div class="mini-row"><strong>工具组 · 03</strong><span class="mark adapter">预览与验证</span><p><code>preview / verify</code>：运行样板验证过的命令，记录预览地址、被测版本、检查结果和失败原因。旧版本证据不能放行新变更。</p></div>
     <div class="mini-row"><strong>Agent 与宿主交接</strong><span class="mark reuse">两种职责</span><p>主 Agent 实现，独立验证角色检查；可以在现有宿主中用两次独立运行完成。验证一种实际 CLI / API / 本地交接方式，避免复制聊天记录。不支持自动启动或取消时明示，先留人工交接，不伪报自动恢复。</p></div>
-    <div class="mini-row"><strong>Skill</strong><span class="mark build">先补一份方法</span><p><code>builder-task-runbook</code> 覆盖目标、知识缺口、实现、独立验证、接续和人工发布。现有列表页 Skill、Meegle 方法经过本任务验证后复用。Conduit Skill 仅作设计参考，暂不要求四份新 Skill。</p></div>
+    <div class="mini-row"><strong>Skill</strong><span class="mark build">先补一份方法</span><p><code>builder-task-runbook</code> 覆盖目标、知识缺口、实现、独立验证、接续和人工发布。现有列表页 Skill、外部需求系统方法经过本任务验证后复用。Conduit Skill 仅作设计参考，暂不要求四份新 Skill。</p></div>
     <div class="mini-row"><strong>发布与反馈</strong><span class="mark adapter">人执行，留证据</span><p>页面列明具体版本、目标、操作人、必要确认、检查、恢复办法与外部结果依据；支持人工核验登记。没有结果证据时保持待核实，不能随意勾选“完成”。</p></div>
   </div>
 </section>
@@ -92,7 +92,7 @@
 </main>
 <script>
 const flowData=[
-["任务起点","Builder：选择真实需求，明确价值、范围和验收","交接产物：Meegle 引用、负责人、成功场景与未知项"],
+["任务起点","Builder：选择真实需求，明确价值、范围和验收","交接产物：需求引用、负责人、成功场景与未知项"],
 ["补齐知识","人 + Agent：从代码、文档和访谈补齐本任务资料","最小知识包：业务含义、入口、规则、命令、发布路径与来源版本"],
 ["分别验证","codetree：只准备代码；工程支持核实依赖与运行方式","就绪依据：代码路径、分支、脏状态、可运行命令与宿主交接"],
 ["实现结果","主 Agent：修改、自检并给出可操作预览","版本化成果：变更、当前提交、预览与局部检查结果"],

@@ -51,7 +51,7 @@ function configuration(env) {
 }
 
 function childEnvironment({ home, config, temp }, { apiKey, baseUrl } = {}) {
-  // An allowlist by construction: no DSH injection, alternate auth/provider, proxies, CA overrides, or loader hooks.
+  // An allowlist by construction: no host tool injection, alternate auth/provider, proxies, CA overrides, or loader hooks.
   return {
     PATH: '/usr/bin:/bin', HOME: home, USERPROFILE: home, TMPDIR: temp, TMP: temp, TEMP: temp,
     XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, XDG_STATE_HOME: home,

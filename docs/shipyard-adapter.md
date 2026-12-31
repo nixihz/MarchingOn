@@ -23,10 +23,10 @@ const observation = await shipyard.inspectRun('demo-prod', '14');
 
 | targetId | 应用 | 阶段 | Flow | 部署环境 |
 | --- | --- | --- | --- | --- |
-| `demo-test` | `demo-demand` | `40696323a83060f8b35a0e00e5d8f5f6` | `9000001` | `test-1` |
-| `demo-prod` | `demo-demand` | `0e2ea588afbed56f8cd571ec5452703c` | `9000002` | `prod` |
+| `demo-test` | `demo-demand` | `00000000000000000000000000000011` | `9000001` | `test-1` |
+| `demo-prod` | `demo-demand` | `00000000000000000000000000000012` | `9000002` | `prod` |
 
-两者使用工作流 `1f4dc0cd693891a8d73c5b795d55af52`、组织 `6ebb90c2a93c8ee9896af5d3`，并限定源码仓库为 `https://codeup.example.com/acme/org/demo/demo-demand.git`。
+两者使用工作流 `00000000000000000000000000000010`、组织 `000000000000000000000001`，并限定源码仓库为 `https://git.example.com/acme/org/demo/demo-demand.git`。
 
 本适配器核验的工具版本为 `/opt/homebrew/bin/aliyun` `3.5.1`、`aliyun-cli-rdc` `0.5.0`。版本检查未通过时不会继续查询云端。后续工具升级需要重新核实协议并更新适配器。
 
@@ -85,7 +85,7 @@ const observation = await shipyard.inspectRun('demo-prod', '14');
 | 目标 | 完整历史运行数 | 回读运行 | 原生状态 | 关联环境 | 制品情况 |
 | --- | ---: | --- | --- | --- | --- |
 | `demo-test` | 71 | `71` | `SUCCESS` | `test-1` | 镜像 tag `test-1`，无 digest |
-| `demo-prod` | 14 | `14` | `SUCCESS` | `prod` | 镜像 tag `v0.0.5-5ef75727`，无 digest |
+| `demo-prod` | 14 | `14` | `SUCCESS` | `prod` | 镜像 tag `v0.0.5-00000001`，无 digest |
 
 prod `14` 的历史门槛任务 `release_gate-manual_validate` 和 `production_gate-manual_validate` 均为 `SUCCESS`。响应未提供当前版本由有权人员批准的事实，因此不能替代 Conduit 的当前版本审批。
 
@@ -93,8 +93,8 @@ prod `14` 的历史门槛任务 `release_gate-manual_validate` 和 `production_g
 
 核实到的流水线 YAML 摘要为：
 
-- 测试阶段：`e338cdf347d095064946f9d0158fcd5088cbe467d2b44e2c3558886ce08ad186`
-- 生产阶段：`6796795ff5e73fbc63ea5e2ff0b9135d381cc739cc1e3c5498d2328ffa39f63f`
+- 测试阶段：`<sha256-test-pipeline-yaml>`
+- 生产阶段：`<sha256-prod-pipeline-yaml>`
 
 这些摘要用于后续识别配置变化；它们不证明运行时实际 checkout、制品不可变或线上业务健康。
 
